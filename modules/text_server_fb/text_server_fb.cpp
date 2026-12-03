@@ -2512,6 +2512,11 @@ RID TextServerFallback::_font_get_glyph_texture_rid(const RID &p_font_rid, const
 				img = tex.image->duplicate();
 				img->generate_mipmaps();
 			}
+			if (img == tex.image) {
+				// With a separate render thread the upload below runs later on that thread, while new glyphs are
+				// written into tex.image here. Hand it an Image of its own (it shares the pixels until one side writes).
+				img = tex.image->duplicate();
+			}
 			if (tex.texture.is_null()) {
 				tex.texture = ImageTexture::create_from_image(img);
 			} else {
@@ -2561,6 +2566,11 @@ Size2 TextServerFallback::_font_get_glyph_texture_size(const RID &p_font_rid, co
 			if (fd->mipmaps && !img->has_mipmaps()) {
 				img = tex.image->duplicate();
 				img->generate_mipmaps();
+			}
+			if (img == tex.image) {
+				// With a separate render thread the upload below runs later on that thread, while new glyphs are
+				// written into tex.image here. Hand it an Image of its own (it shares the pixels until one side writes).
+				img = tex.image->duplicate();
 			}
 			if (tex.texture.is_null()) {
 				tex.texture = ImageTexture::create_from_image(img);
@@ -2993,6 +3003,11 @@ void TextServerFallback::_font_draw_glyph(const RID &p_font_rid, const RID &p_ca
 					img = tex.image->duplicate();
 					img->generate_mipmaps();
 				}
+				if (img == tex.image) {
+					// With a separate render thread the upload below runs later on that thread, while new glyphs are
+					// written into tex.image here. Hand it an Image of its own (it shares the pixels until one side writes).
+					img = tex.image->duplicate();
+				}
 				if (tex.texture.is_null()) {
 					tex.texture = ImageTexture::create_from_image(img);
 				} else {
@@ -3131,6 +3146,11 @@ void TextServerFallback::_font_draw_glyph_outline(const RID &p_font_rid, const R
 				if (fd->mipmaps && !img->has_mipmaps()) {
 					img = tex.image->duplicate();
 					img->generate_mipmaps();
+				}
+				if (img == tex.image) {
+					// With a separate render thread the upload below runs later on that thread, while new glyphs are
+					// written into tex.image here. Hand it an Image of its own (it shares the pixels until one side writes).
+					img = tex.image->duplicate();
 				}
 				if (tex.texture.is_null()) {
 					tex.texture = ImageTexture::create_from_image(img);
