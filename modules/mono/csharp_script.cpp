@@ -1118,6 +1118,25 @@ void CSharpLanguage::release_binding_gchandle_thread_safe(GCHandleIntPtr p_gchan
 	}
 }
 
+void CSharpLanguage::release_binding_gchandle_on_dispose(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, CSharpScriptBinding &r_script_binding) {
+	// Called before the managed reference is dropped, under the same lock as the
+	// weak/strong handle swaps in _instance_binding_reference_callback, so the
+	// handle read here cannot be swapped or freed by another thread meanwhile.
+	MutexLock lock(get_singleton()->script_gchandle_release_mutex);
+	MonoGCHandleData &gchandle = r_script_binding.gchandle;
+	if (!r_script_binding.inited || gchandle.is_released()) {
+		return;
+	}
+	// On an explicit Dispose the disposed instance is alive, so the binding's
+	// handle points to it even if another thread swapped the handle after the
+	// managed side read it. From the finalizer the binding may already point to
+	// a newer instance, so only release the handle the managed side passed.
+	if (!p_is_finalizer || gchandle.get_intptr() == p_gchandle_to_free) {
+		gchandle.release();
+		r_script_binding.inited = false;
+	}
+}
+
 CSharpLanguage::CSharpLanguage() {
 	ERR_FAIL_COND_MSG(singleton, "C# singleton already exists.");
 	singleton = this;
@@ -1273,6 +1292,12 @@ GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_tok
 			// This means the owner is being referenced again by the unmanaged side,
 			// so the owner must hold the managed side alive again to avoid it from being GCed.
 
+			// Swap under the release lock: another thread may be disposing the managed instance.
+			MutexLock lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex);
+			if (!script_binding.inited || gchandle.is_released() || !gchandle.is_weak()) {
+				return false;
+			}
+
 			// Release the current weak handle and replace it with a strong handle.
 
 			GCHandleIntPtr old_gchandle = gchandle.get_intptr();
@@ -1296,6 +1321,12 @@ GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_tok
 		if (refcount == 1 && !gchandle.is_released() && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
 			// If owner owner is no longer referenced by the unmanaged side,
 			// the managed instance takes responsibility of deleting the owner when GCed.
+
+			// Swap under the release lock: another thread may be disposing the managed instance.
+			MutexLock lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex);
+			if (!script_binding.inited || gchandle.is_released() || gchandle.is_weak()) {
+				return refcount == 0;
+			}
 
 			// Release the current strong handle and replace it with a weak handle.
 

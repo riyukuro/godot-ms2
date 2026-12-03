@@ -194,27 +194,21 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gch
 		}
 	}
 
+	// Release the binding's GC handle before dropping the managed reference.
+	// Once the managed reference is gone, another thread holding the last native
+	// reference (for example a render command's copy under the separate render
+	// thread model) can free the object, so it must not be touched after unreference().
+	void *data = CSharpLanguage::get_existing_instance_binding(rc);
+	if (data) {
+		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
+		CSharpLanguage::release_binding_gchandle_on_dispose(p_gchandle_to_free, p_is_finalizer, script_binding);
+	}
+
 	// Unsafe refcount decrement. The managed instance also counts as a reference.
 	// See: CSharpLanguage::alloc_instance_binding_data(Object *p_object)
 	CSharpLanguage::get_singleton()->pre_unsafe_unreference(rc);
 	if (rc->unreference()) {
 		memdelete(rc);
-	} else {
-		void *data = CSharpLanguage::get_existing_instance_binding(rc);
-
-		if (data) {
-			CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
-			if (script_binding.inited) {
-				if (!script_binding.gchandle.is_released()) {
-					if (rc->get_reference_count() == 1 && script_binding.gchandle.is_weak()) {
-						// The GCHandle is just swapped, so get the swapped handle to release
-						// See: CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference)
-						p_gchandle_to_free = script_binding.gchandle.get_intptr();
-					}
-					CSharpLanguage::release_binding_gchandle_thread_safe(p_gchandle_to_free, script_binding);
-				}
-			}
-		}
 	}
 }
 
