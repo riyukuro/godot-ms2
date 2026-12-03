@@ -476,6 +476,14 @@ bool OS::has_feature(const String &p_feature) {
 		return _writing_movie;
 	}
 
+	// Marker of the MS2Godot engine patches (glyph atlas upload copy, render device owner at quit, material update
+	// list unlink under its mutex, C# handle release before the reference drop on dispose): a project can pick the
+	// separate render thread only on a build that has them, through
+	// "rendering/driver/threads/thread_model.render_thread_fixes".
+	if (p_feature == "render_thread_fixes") {
+		return true;
+	}
+
 #ifdef DEBUG_ENABLED
 	if (p_feature == "debug") {
 		return true;
