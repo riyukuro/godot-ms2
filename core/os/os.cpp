@@ -484,6 +484,13 @@ bool OS::has_feature(const String &p_feature) {
 		return true;
 	}
 
+	// Marker of patch 0006 (RID_Alloc skips uninitialized slots in get_owned_list / fill_owned_buffer and rejects
+	// bit-31 validators in get_or_null / owns / free): a project can pick the separate render thread only on a build
+	// that has it, through "rendering/driver/threads/thread_model.render_thread_fixes_2".
+	if (p_feature == "render_thread_fixes_2") {
+		return true;
+	}
+
 #ifdef DEBUG_ENABLED
 	if (p_feature == "debug") {
 		return true;

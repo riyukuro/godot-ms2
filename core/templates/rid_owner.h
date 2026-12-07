@@ -236,14 +236,14 @@ public:
 				ERR_FAIL_V_MSG(nullptr, "Initializing already initialized RID");
 			}
 
-			if (unlikely((c.validator & 0x7FFFFFFF) != validator)) {
+			if (unlikely(c.validator == 0xFFFFFFFF || (c.validator & 0x7FFFFFFF) != validator)) {
 				ERR_FAIL_V_MSG(nullptr, "Attempting to initialize the wrong RID");
 			}
 
 			c.validator &= 0x7FFFFFFF; //initialized
 
-		} else if (unlikely(c.validator != validator)) {
-			if ((c.validator & 0x80000000) && c.validator != 0xFFFFFFFF) {
+		} else if (unlikely((c.validator & 0x80000000) || c.validator != validator)) {
+			if ((c.validator & 0x80000000) && c.validator != 0xFFFFFFFF && (c.validator & 0x7FFFFFFF) == (validator & 0x7FFFFFFF)) {
 				ERR_FAIL_V_MSG(nullptr, "Attempting to use an uninitialized RID");
 			}
 			return nullptr;
@@ -317,8 +317,9 @@ public:
 		uint32_t idx_element = idx % elements_in_chunk;
 
 		uint32_t validator = uint32_t(id >> 32);
+		uint32_t slot_validator = chunks[idx_chunk][idx_element].validator;
 
-		bool owned = (chunks[idx_chunk][idx_element].validator & 0x7FFFFFFF) == validator;
+		bool owned = slot_validator != 0xFFFFFFFF && !(validator & 0x80000000) && (slot_validator & 0x7FFFFFFF) == validator;
 
 		if constexpr (THREAD_SAFE) {
 			mutex.unlock();
@@ -350,7 +351,7 @@ public:
 				mutex.unlock();
 			}
 			ERR_FAIL_MSG("Attempted to free an uninitialized or invalid RID");
-		} else if (unlikely(chunks[idx_chunk][idx_element].validator != validator)) {
+		} else if (unlikely((validator & 0x80000000) || chunks[idx_chunk][idx_element].validator != validator)) {
 			if constexpr (THREAD_SAFE) {
 				mutex.unlock();
 			}
@@ -378,7 +379,7 @@ public:
 		}
 		for (size_t i = 0; i < max_alloc; i++) {
 			uint64_t validator = chunks[i / elements_in_chunk][i % elements_in_chunk].validator;
-			if (validator != 0xFFFFFFFF) {
+			if (!(validator & 0x80000000)) {
 				owned.push_back(_make_from_id((validator << 32) | i));
 			}
 		}
@@ -389,14 +390,14 @@ public:
 	}
 
 	//used for fast iteration in the elements or RIDs
-	void fill_owned_buffer(RID *p_rid_buffer) const {
+	uint32_t fill_owned_buffer(RID *p_rid_buffer) const {
 		if constexpr (THREAD_SAFE) {
 			mutex.lock();
 		}
 		uint32_t idx = 0;
 		for (size_t i = 0; i < max_alloc; i++) {
 			uint64_t validator = chunks[i / elements_in_chunk][i % elements_in_chunk].validator;
-			if (validator != 0xFFFFFFFF) {
+			if (!(validator & 0x80000000)) {
 				p_rid_buffer[idx] = _make_from_id((validator << 32) | i);
 				idx++;
 			}
@@ -405,6 +406,7 @@ public:
 		if constexpr (THREAD_SAFE) {
 			mutex.unlock();
 		}
+		return idx;
 	}
 
 	void set_description(const char *p_description) {
@@ -501,8 +503,8 @@ public:
 		return alloc.get_owned_list();
 	}
 
-	void fill_owned_buffer(RID *p_rid_buffer) const {
-		alloc.fill_owned_buffer(p_rid_buffer);
+	uint32_t fill_owned_buffer(RID *p_rid_buffer) const {
+		return alloc.fill_owned_buffer(p_rid_buffer);
 	}
 
 	void set_description(const char *p_description) {
@@ -556,8 +558,8 @@ public:
 	_FORCE_INLINE_ LocalVector<RID> get_owned_list() const {
 		return alloc.get_owned_list();
 	}
-	void fill_owned_buffer(RID *p_rid_buffer) const {
-		alloc.fill_owned_buffer(p_rid_buffer);
+	uint32_t fill_owned_buffer(RID *p_rid_buffer) const {
+		return alloc.fill_owned_buffer(p_rid_buffer);
 	}
 
 	void set_description(const char *p_description) {
