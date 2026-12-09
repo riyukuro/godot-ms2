@@ -3784,6 +3784,7 @@ void TextureStorage::decal_free(RID p_rid) {
 void TextureStorage::decal_set_size(RID p_decal, const Vector3 &p_size) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->size = p_size;
 	decal->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
@@ -3792,6 +3793,7 @@ void TextureStorage::decal_set_texture(RID p_decal, RSE::DecalTexture p_type, RI
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
 	ERR_FAIL_INDEX(p_type, RSE::DECAL_TEXTURE_MAX);
+	decal->version++;
 
 	if (decal->textures[p_type] == p_texture) {
 		return;
@@ -3815,24 +3817,28 @@ void TextureStorage::decal_set_texture(RID p_decal, RSE::DecalTexture p_type, RI
 void TextureStorage::decal_set_emission_energy(RID p_decal, float p_energy) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->emission_energy = p_energy;
 }
 
 void TextureStorage::decal_set_albedo_mix(RID p_decal, float p_mix) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->albedo_mix = p_mix;
 }
 
 void TextureStorage::decal_set_modulate(RID p_decal, const Color &p_modulate) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->modulate = p_modulate;
 }
 
 void TextureStorage::decal_set_cull_mask(RID p_decal, uint32_t p_layers) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->cull_mask = p_layers;
 	decal->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_CULL_MASK);
 }
@@ -3840,6 +3846,7 @@ void TextureStorage::decal_set_cull_mask(RID p_decal, uint32_t p_layers) {
 void TextureStorage::decal_set_distance_fade(RID p_decal, bool p_enabled, float p_begin, float p_length) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->distance_fade = p_enabled;
 	decal->distance_fade_begin = p_begin;
 	decal->distance_fade_length = p_length;
@@ -3848,6 +3855,7 @@ void TextureStorage::decal_set_distance_fade(RID p_decal, bool p_enabled, float 
 void TextureStorage::decal_set_fade(RID p_decal, float p_above, float p_below) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->upper_fade = p_above;
 	decal->lower_fade = p_below;
 }
@@ -3855,6 +3863,7 @@ void TextureStorage::decal_set_fade(RID p_decal, float p_above, float p_below) {
 void TextureStorage::decal_set_normal_fade(RID p_decal, float p_fade) {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL(decal);
+	decal->version++;
 	decal->normal_fade = p_fade;
 }
 
@@ -4197,6 +4206,7 @@ void TextureStorage::decal_instance_set_transform(RID p_decal_instance, const Tr
 	DecalInstance *di = decal_instance_owner.get_or_null(p_decal_instance);
 	ERR_FAIL_NULL(di);
 	di->transform = p_transform;
+	di->version++;
 }
 
 void TextureStorage::decal_instance_set_sorting_offset(RID p_decal_instance, float p_sorting_offset) {
@@ -4230,6 +4240,87 @@ void TextureStorage::set_max_decals(const uint32_t p_max_decals) {
 	decals = memnew_arr(DecalData, max_decals);
 	decal_sort = memnew_arr(DecalInstanceSort, max_decals);
 	decal_buffer = RD::get_singleton()->storage_buffer_create(decal_buffer_size);
+}
+
+// Decal queries used by the path tracer; the raster path below keeps its own loop.
+// Maps the decal's uv_local box (x/z in [0, 1], y in [-1, 1]) to world space.
+static Transform3D _decal_box_transform(const Transform3D &p_decal_xform, const Vector3 &p_size) {
+	Transform3D scale_xform;
+	scale_xform.basis.scale(p_size * 0.5);
+
+	Transform3D uv_xform;
+	uv_xform.basis.scale(Vector3(2.0, 1.0, 2.0));
+	uv_xform.origin = Vector3(-1.0, 0.0, -1.0);
+
+	return p_decal_xform * scale_xform * uv_xform;
+}
+
+static float _decal_distance_fade(bool p_enabled, float p_distance, float p_begin, float p_length) {
+	if (!p_enabled || p_distance <= p_begin) {
+		return 1.0f;
+	}
+	if (p_distance >= p_begin + p_length) {
+		return 0.0f;
+	}
+	// Use `smoothstep()` to make opacity changes more gradual and less noticeable to the player.
+	return Math::smoothstep(0.0f, 1.0f, 1.0f - (p_distance - p_begin) / p_length);
+}
+
+bool TextureStorage::decal_instance_get_sort_info(RID p_decal_instance, const Vector3 &p_camera_pos, DecalSortInfo &r_info) const {
+	const DecalInstance *decal_instance = decal_instance_owner.get_or_null(p_decal_instance);
+	if (!decal_instance) {
+		return false;
+	}
+	const Decal *decal = decal_owner.get_or_null(decal_instance->decal);
+	if (!decal) {
+		return false;
+	}
+	// Albedo alpha also gates normal/ORM; emission ignores alpha.
+	const bool albedo_visible = decal->textures[RSE::DECAL_TEXTURE_ALBEDO].is_valid() && decal->modulate.a > 0.0f;
+	const bool emission_visible = decal->textures[RSE::DECAL_TEXTURE_EMISSION].is_valid() && decal->emission_energy > 0.0f;
+	if (!albedo_visible && !emission_visible) {
+		return false;
+	}
+
+	const Vector3 position = decal_instance->transform.origin;
+	const float distance = p_camera_pos.distance_to(position);
+	const float fade = _decal_distance_fade(decal->distance_fade, distance, decal->distance_fade_begin, decal->distance_fade_length);
+	if (fade <= 0.0f) {
+		return false;
+	}
+
+	r_info.instance = p_decal_instance;
+	r_info.position = position;
+	r_info.radius = (decal_instance->transform.basis.xform(decal->size * 0.5)).length();
+	r_info.distance = distance;
+	r_info.sort_key = distance - decal_instance->sorting_offset;
+	r_info.fade = fade;
+	r_info.version = (uint64_t(decal->version) << 32) | decal_instance->version;
+	return true;
+}
+
+bool TextureStorage::decal_instance_get_world_info(RID p_decal_instance, DecalWorldInfo &r_info) const {
+	const DecalInstance *decal_instance = decal_instance_owner.get_or_null(p_decal_instance);
+	ERR_FAIL_NULL_V(decal_instance, false);
+	const Decal *decal = decal_owner.get_or_null(decal_instance->decal);
+	ERR_FAIL_NULL_V(decal, false);
+
+	const Transform3D &xform = decal_instance->transform;
+	r_info.box_transform = _decal_box_transform(xform, decal->size);
+	r_info.world_to_box = r_info.box_transform.affine_inverse();
+	r_info.normal_basis = xform.basis.orthonormalized();
+	r_info.normal = xform.basis.get_column(Vector3::AXIS_Y).normalized();
+	r_info.modulate = decal->modulate.srgb_to_linear();
+	r_info.emission_energy = decal->emission_energy;
+	r_info.albedo_mix = decal->albedo_mix;
+	r_info.upper_fade = decal->upper_fade;
+	r_info.lower_fade = decal->lower_fade;
+	r_info.normal_fade = decal->normal_fade;
+	r_info.cull_mask = decal->cull_mask;
+	for (int i = 0; i < RSE::DECAL_TEXTURE_MAX; i++) {
+		r_info.textures[i] = decal->textures[i];
+	}
+	return true;
 }
 
 void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const Transform3D &p_camera_xform) {

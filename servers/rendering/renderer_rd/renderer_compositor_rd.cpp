@@ -35,7 +35,7 @@
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
 #include "servers/display/display_server.h"
-#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered_pt.h"
 #include "servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -387,7 +387,7 @@ RendererCompositorRD::RendererCompositorRD() {
 			ERR_PRINT(vformat("Cannot instantiate RenderingDevice-based renderer with renderer type '%s'. Attempting to fallback to the to Forward+ renderer.", rendering_method));
 		}
 #ifdef FORWARD_RD_ENABLED
-		scene = memnew(RendererSceneRenderImplementation::RenderForwardClustered());
+		scene = memnew(RendererSceneRenderImplementation::RenderForwardClusteredPT());
 #endif // FORWARD_RD_ENABLED
 	}
 
