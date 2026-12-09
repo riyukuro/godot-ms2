@@ -299,6 +299,14 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 
 	RD::get_singleton()->draw_command_end_label();
 
+	if (rt_state && raytracing->is_frame_incomplete()) {
+		// Most of the view still waits on its hit groups (first use on a cold pipeline cache): tracing it would draw an
+		// empty or sky-only frame. Rasterize this frame instead; the compile carries on and tracing resumes once ready.
+		// The cull skipped positional shadows for the path tracer, so this frame has directional shadows only.
+		RenderForwardClustered::_render_scene(p_render_data, p_default_bg_color);
+		return;
+	}
+
 	// Transparent geometry can still use lightmaps; make sure the matching shader
 	// group and pipeline requirements are live before we (re)compile pipelines.
 	if (scene_state.used_lightmap || scene_state.lightmaps_used > 0) {

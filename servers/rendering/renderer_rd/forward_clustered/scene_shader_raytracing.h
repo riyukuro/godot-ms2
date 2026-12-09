@@ -509,7 +509,9 @@ public:
 
 		bool dirty = false;
 		bool initial_pipeline_built = false;
+		uint64_t last_used = 0; // use_serial when a view last traced with it; 0 = never (no hit group rebuild).
 	};
+	uint64_t use_serial = 0;
 
 	HashMap<uint32_t, PipelineBundle> pipeline_bundles;
 
@@ -535,6 +537,8 @@ public:
 	void finalize_custom_shaders();
 
 	const PipelineBundle &ensure_pipeline_bundle(uint32_t p_rt_flags);
+	// Called for the variant a view traces with: dirty bundles rebuild most recently used first, unused ones never.
+	void mark_pipeline_bundle_used(uint32_t p_rt_flags);
 
 	RID get_raytracing_pipeline(uint32_t p_rt_flags) { return ensure_pipeline_bundle(p_rt_flags).pipeline; }
 	RID get_hit_sbt(uint32_t p_rt_flags) { return ensure_pipeline_bundle(p_rt_flags).hit_sbt; }

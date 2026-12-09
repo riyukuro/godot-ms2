@@ -4197,6 +4197,7 @@ private:
 	LocalVector<InstanceKind> instance_kinds; // Per rt_instances entry.
 	LocalVector<PendingMMSurface> pending_mm_surfaces;
 	uint32_t pending_surface_count = 0; // Surfaces left out until their hit group or capture is ready.
+	uint32_t traced_surface_count = 0; // Surfaces put in the TLAS this frame.
 
 	const bool collect_render_info = false;
 	const bool preserve_front_facing = false; // Matches the rasterizer, see rt_triangle_facing().
@@ -4416,6 +4417,10 @@ void RTTlasBuilder::finish() {
 	if (pending_surface_count > 0) {
 		rt._flag_not_ready(RSE::RENDERING_NOT_READY_RT_PENDING_SURFACES);
 	}
+	// While hit groups compile (a cold pipeline cache takes seconds per variant) the surfaces waiting on them are left
+	// out of the TLAS. When that is a large part of the view, the trace would show an empty or sky-only scene, so the
+	// frame is drawn by the rasterizer instead until the hit groups are ready. Single late surfaces still pop in.
+	rt.frame_incomplete = pending_surface_count > 0 && pending_surface_count * 4 >= pending_surface_count + traced_surface_count;
 }
 
 // Collected from every light this frame so instance masks and light shadow_ray_masks agree (see RTShadowGroupTable).
@@ -4507,6 +4512,7 @@ void RTTlasBuilder::_add_procedural_instance(const Instance &p_inst, const Insta
 			RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
 	rt.tlas_instances.flags.push_back(inst_flags);
 	rt.tlas_instances.masks.push_back(p_masks.opaque);
+	traced_surface_count++;
 }
 
 // Resolves materials and warms data caches; compute dispatches and TLAS assembly happen in add_multimesh_surfaces.
@@ -4584,6 +4590,7 @@ void RTTlasBuilder::_gather_mm_surfaces(const Instance &p_inst, const InstanceMa
 				(captured || source.prev_offset != source.current_offset ||
 						(pending.bake.billboard_index != UINT32_MAX && state->merge_billboards[pending.bake.billboard_index] != state->merge_billboards[pending.bake.prev_billboard_index]));
 		pending_mm_surfaces.push_back(pending);
+		traced_surface_count++;
 	}
 }
 
@@ -4783,6 +4790,7 @@ void RTTlasBuilder::_plan_groups(RTPlanScratch &r_scratch, RTPlanArena &r_arena,
 
 void RTTlasBuilder::_apply_mesh_instance(const Instance &p_inst, const RTPlanArena &p_arena, const RTPlanInstance &p_record) {
 	pending_surface_count += p_record.pending_surfaces;
+	traced_surface_count += p_record.surface_count;
 	if (p_record.surface_count == 0) {
 		return;
 	}
@@ -5103,14 +5111,16 @@ RTViewportState *RenderRaytracing::build_tlas(const RenderDataRD *p_render_data,
 	}
 
 	prepare_frame();
+	frame_incomplete = false;
 	mesh_group_build_first_use = mesh_group_use_counter;
 	state->merge_billboards.clear();
 #ifdef RT_VALIDATION_ENABLED
 	_rtv_begin_view();
 #endif
 
-	// Builds bundle if needed; live_ready_mask drives TLAS inclusion below.
+	// Builds bundle if needed; live_ready_mask drives TLAS inclusion below. Marked used so its hit groups compile first.
 	SceneShaderRaytracing::get_singleton()->ensure_pipeline_bundle(p_rt_flags);
+	SceneShaderRaytracing::get_singleton()->mark_pipeline_bundle_used(p_rt_flags);
 
 	_refresh_custom_shader_slots();
 	const RTPlanContext ctx = _make_plan_context(p_render_data, p_rt_flags, &r_captures);

@@ -1257,6 +1257,7 @@ class RenderRaytracing {
 	uint64_t not_ready_frame = UINT64_MAX;
 	BitField<RSE::RenderingNotReadyReason> frame_not_ready_reasons;
 	void _flag_not_ready(RSE::RenderingNotReadyReason p_reason);
+	bool frame_incomplete = false; // Set by build_tlas, see is_frame_incomplete().
 	// Registers the light's projector texture as bindless; RT_LIGHT_NO_PROJECTOR when it has none.
 	uint32_t _light_projector_texture(RID p_light);
 
@@ -1527,6 +1528,9 @@ public:
 	// Builds the view's TLAS. `r_captures` are the requests of `prepare_vertex_captures`, after the renderer recorded them;
 	// the ones traced this view are marked committed.
 	RTViewportState *build_tlas(const RenderDataRD *p_render_data, uint32_t p_rt_flags, LocalVector<RTCaptureRequest> &r_captures);
+	// True when the view build_tlas just built leaves out so many surfaces (hit groups still compiling) that tracing it
+	// would draw a mostly empty scene; the renderer then rasterizes the frame.
+	bool is_frame_incomplete() const { return frame_incomplete; }
 	void build_decal_volumes(RTViewportState *p_state, const RenderDataRD *p_render_data);
 	uint32_t gather_lights(const RenderDataRD *p_render_data, const RTViewportState *p_state, RT_LightData *r_light_data, uint32_t p_max_lights);
 	void update_scene_ubo(RTViewportState *p_state, const RenderDataRD *p_render_data, const Size2i &p_screen_size, const Color &p_default_bg_color);

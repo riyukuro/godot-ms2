@@ -693,7 +693,8 @@ bool SceneShaderRaytracing::is_compiling() {
 		}
 	}
 	for (const KeyValue<uint32_t, PipelineBundle> &kv : pipeline_bundles) {
-		if (kv.value.dirty) {
+		// A variant no view traces is not rebuilt (_start_next_build_if_idle), so it is not waited on either.
+		if (kv.value.dirty && kv.value.last_used > 0) {
 			return true;
 		}
 	}
@@ -1107,6 +1108,13 @@ void SceneShaderRaytracing::_bundle_resize_for_slots(PipelineBundle &r_bundle) {
 	}
 	if (n > 0 && r_bundle.base_shader.is_valid()) {
 		r_bundle.per_hg_states[0] = HGState::Ready;
+	}
+}
+
+void SceneShaderRaytracing::mark_pipeline_bundle_used(uint32_t p_rt_flags) {
+	HashMap<uint32_t, PipelineBundle>::Iterator it = pipeline_bundles.find(p_rt_flags);
+	if (it != pipeline_bundles.end()) {
+		it->value.last_used = ++use_serial;
 	}
 }
 
@@ -1649,10 +1657,16 @@ void SceneShaderRaytracing::_start_next_build_if_idle() {
 	if (compile_lane.to_be_built != nullptr) {
 		return;
 	}
+	// The variant traced most recently first: a cold pipeline cache takes seconds per variant, and a variant no view
+	// traces (the default one made at init) would hold the lane while the visible one waits.
+	KeyValue<uint32_t, PipelineBundle> *next = nullptr;
 	for (KeyValue<uint32_t, PipelineBundle> &kv : pipeline_bundles) {
-		if (!kv.value.dirty || !kv.value.initial_pipeline_built) {
-			continue;
+		if (kv.value.dirty && kv.value.initial_pipeline_built && kv.value.last_used > 0 && (!next || kv.value.last_used > next->value.last_used)) {
+			next = &kv;
 		}
+	}
+	if (next) {
+		KeyValue<uint32_t, PipelineBundle> &kv = *next;
 		PipelineBuildTask *task = _make_pipeline_build_task(kv.key, kv.value);
 		if (task) {
 			kv.value.dirty = false;
@@ -1664,7 +1678,6 @@ void SceneShaderRaytracing::_start_next_build_if_idle() {
 			}
 			// If async is disabled, the task is parked here unstarted; _drain_lane_inline_main_thread() runs it.
 		}
-		break;
 	}
 }
 
