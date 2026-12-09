@@ -350,7 +350,7 @@ vec3 debug_directional_shadow_blocker(vec3 p_geometry_normal, uint p_receiver_sh
 	vec3 origin = offset_ray_origin(gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * gl_HitTEXT, p_geometry_normal);
 	vec3 transmittance = vec3(1.0);
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, RT_SHADOW_GROUPS_MASK & p_receiver_shadow_mask, origin, 0.001, to_sun, 10000.0);
+	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, RT_SHADOW_GROUPS_MASK & p_receiver_shadow_mask, origin, 0.001, to_sun, RT_T_MAX);
 	while (rayQueryProceedEXT(rq)) {
 		uint geometry_idx = RT_RQ_GEOMETRY_IDX(rq, false);
 		uint mat_flags = rt_entry_material_flags(geometry_idx);
@@ -709,7 +709,7 @@ vec2 dlss_rr_specular_motion_vector(vec3 p_hit_pos, vec3 p_prev_hit_pos, vec3 p_
 	vec3 spec_origin = offset_ray_origin(p_hit_pos, spec_dir);
 	rayQueryEXT spec_rq;
 	// A/B: TerminateOnFirstHit stops at whichever hit traversal finds first, not the closest.
-	rayQueryInitializeEXT(spec_rq, tlas, RT_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, p_mask, spec_origin, 0.001, spec_dir, 10000.0);
+	rayQueryInitializeEXT(spec_rq, tlas, RT_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, p_mask, spec_origin, 0.001, spec_dir, RT_T_MAX);
 	while (rayQueryProceedEXT(spec_rq)) {
 		if (rayQueryGetIntersectionTypeEXT(spec_rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
 				ray_query_alpha_test(
@@ -721,7 +721,7 @@ vec2 dlss_rr_specular_motion_vector(vec3 p_hit_pos, vec3 p_prev_hit_pos, vec3 p_
 	}
 	if (rayQueryGetIntersectionTypeEXT(spec_rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
 		// Reflected sky is at infinity: only camera rotation moves it, like the primary sky velocity.
-		vec3 far_world = p_hit_pos - V * 10000.0;
+		vec3 far_world = p_hit_pos - V * RT_T_MAX;
 		return rt_motion_vector(far_world, far_world);
 	}
 

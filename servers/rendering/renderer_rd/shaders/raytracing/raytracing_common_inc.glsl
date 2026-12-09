@@ -14,6 +14,8 @@ layout(constant_id = 0) const uint RT_FLAGS = 0u;
 
 // Unified TLAS masks: bit 0 = opaque camera lane, bit 1 = transparent camera
 // lane, bits 2-7 = shadow-caster groups.
+// Longest bounce, shadow and light ray (the stock fixed length). Primary rays end at the camera far plane.
+#define RT_T_MAX 10000.0
 #define RT_VIS_MASK 0x01u
 #define RT_TMASK_TRANSPARENT 0x02u
 #define RT_SHADOW_GROUPS_MASK 0xFCu

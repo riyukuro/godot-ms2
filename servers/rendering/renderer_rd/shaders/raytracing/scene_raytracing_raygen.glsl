@@ -122,7 +122,7 @@ void dlss_rr_replace_primary_surface(vec3 p_origin, vec3 p_dir, float p_hit_t) {
 				(mirrors == DLSS_RR_REPLACEMENT_MAX_MIRRORS ? GUIDE_LAST_FLAG : 0u);
 		gs.hit_t = -1.0;
 		path_pack(payload, gs);
-		traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, 10000.0, 0);
+		traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, RT_T_MAX, 0);
 		if (payload.hit_t < 0.0 || (payload.packed_bounces_flags & GUIDE_RESULT_FLAG) == 0u) {
 			return;
 		}
@@ -173,7 +173,8 @@ void main() {
 
 	// Depth composite against a co-tenant viewport (reverse-Z clear is 0.0): primary rays
 	// stop at its depth, and on a primary miss its color/velocity/guides win the pixel.
-	float composite_t_max = 10000.0;
+	// Primary rays end at the camera far plane, like the raster pass.
+	float composite_t_max = orthogonal ? scene_data_block.data.z_far : scene_data_block.data.z_far / max(-view_direction.z, 1e-4);
 	float composite_prepass_depth = 0.0;
 	// The co-tenant renders the whole shared target before us, so on a primary miss
 	// its color is the correct background whatever its depth. Testing the depth here
@@ -230,7 +231,7 @@ void main() {
 			uint flags_entry = ps.packed_bounces_flags;
 			ps.hit_t = -1.0; // A miss must not retain the previous segment's hit distance.
 			path_pack(payload, ps);
-			float t_far = (bounce == 0u) ? composite_t_max : 10000.0;
+			float t_far = (bounce == 0u) ? composite_t_max : RT_T_MAX;
 
 #ifdef USE_SER
 			hitObjectEXT hitObject;
@@ -536,7 +537,7 @@ void main() {
 
 			// Sky velocity: reproject a far-plane point using unjittered VPs.
 			{
-				vec3 far_world = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * 10000.0;
+				vec3 far_world = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * RT_T_MAX;
 				vec2 curr_uv = project_uv(far_world, curr_vp_unjittered);
 				vec2 prev_uv = project_uv(far_world, prev_vp_unjittered);
 				imageStore(rt_velocity_image, pixel, vec4(prev_uv - curr_uv, 0.0, 0.0));
@@ -574,7 +575,7 @@ void main() {
 		}
 
 		if (get_total_bounces(ps.packed_bounces_flags) == 0u && rt_volumetric_fog_enabled()) {
-			vec3 far_world = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * 10000.0;
+			vec3 far_world = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * RT_T_MAX;
 			sky_color = rt_volumetric_fog_apply_sky(sky_color, project_uv(far_world, curr_vp_unjittered));
 		}
 	}
@@ -597,7 +598,7 @@ void main() {
 		if (VIS_MODE == 20) {
 			ps.radiance = vec3(1.0);
 		} else if (VIS_MODE == RT_VIS_VOLUMETRIC_FOG || VIS_MODE == RT_VIS_VOLUMETRIC_FOG_TRANSMITTANCE) {
-			vec3 far_world = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * 10000.0;
+			vec3 far_world = gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * RT_T_MAX;
 			ps.radiance = rt_volumetric_fog_debug(VIS_MODE, rt_volumetric_fog_sky_sample(project_uv(far_world, curr_vp_unjittered)));
 		} else if (VIS_MODE == 0) {
 			ps.radiance += ps.throughput * sky_color;

@@ -159,7 +159,7 @@ LightSample lights_prepare_sample(vec3 hit_pos, RTLightData light) {
 
 	// Max shadow ray distance.
 	float sphere_max = dist + light.radius;
-	float dir_max = 10000.0;
+	float dir_max = RT_T_MAX;
 	s.max_distance = mix(sphere_max, dir_max, is_directional);
 
 	return s;

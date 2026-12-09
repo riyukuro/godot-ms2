@@ -3268,9 +3268,9 @@ RTMaterialData *RenderRaytracing::process_material(RID p_material_rid, uint16_t 
 						: "pool exhausted";
 				WARN_PRINT_ONCE(vformat(
 						"RT Material UBO falling back to dedicated buffer (%s): "
-						"sbt_offset=%u, uniform_total_size=%u, slot_size=%u.",
-						String(reason), mat_data->rt_sbt_offset,
-						cse->uniform_total_size, MAT_UBO_POOL_SLOT_SIZE));
+						"sbt_offset=%d, uniform_total_size=%d, slot_size=%d.",
+						String(reason), int64_t(mat_data->rt_sbt_offset),
+						int64_t(cse->uniform_total_size), int64_t(MAT_UBO_POOL_SLOT_SIZE)));
 
 				if (mat_data->uniform_pool_slot != UINT32_MAX) {
 					mat_ubo_pool_release(mat_data->uniform_pool_slot);

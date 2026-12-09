@@ -37,6 +37,7 @@
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+#include "core/io/dir_access.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/shader_types.h"
@@ -45,8 +46,10 @@
 using namespace RendererSceneRenderImplementation;
 
 static void _dump_failed_shader(const String &p_source, const String &p_label, const String &p_error = String()) {
-	String tmp_dir = OS::get_singleton()->get_temp_path();
-	String path = tmp_dir.path_join("rt_shader_" + p_label + ".glsl");
+	// Under the user data dir (not the OS temp dir, which may be RAM-backed and shared).
+	String dump_dir = OS::get_singleton()->get_user_data_dir().path_join("rt_shader_dumps");
+	DirAccess::make_dir_recursive_absolute(dump_dir);
+	String path = dump_dir.path_join("rt_shader_" + p_label + ".glsl");
 	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
 	if (f.is_valid()) {
 		f->store_string(p_source);
