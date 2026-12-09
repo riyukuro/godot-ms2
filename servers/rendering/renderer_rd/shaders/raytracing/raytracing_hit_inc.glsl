@@ -165,6 +165,31 @@ vec4 fetch_color(in GeometryData geom, uint i0, uint i1, uint i2, vec3 bary) {
 }
 
 // ============================================================================
+// CUSTOM0 FETCHING (any ArrayCustomFormat)
+// ============================================================================
+vec4 fetch_custom0_vertex(in GeometryData geom, Uint32Buffer attr, uint i) {
+	uint w = i * (geom.attribute_stride >> 2) + (geom.custom0_byte_offset >> 2);
+	switch (geom.custom0_format) {
+		case 0u: return unpackUnorm4x8(attr.v[w]); // RGBA8_UNORM
+		case 1u: return unpackSnorm4x8(attr.v[w]); // RGBA8_SNORM
+		case 2u: return vec4(unpackHalf2x16(attr.v[w]), 0.0, 0.0); // RG_HALF
+		case 3u: return vec4(unpackHalf2x16(attr.v[w]), unpackHalf2x16(attr.v[w + 1u])); // RGBA_HALF
+		case 4u: return vec4(uintBitsToFloat(attr.v[w]), 0.0, 0.0, 0.0); // R_FLOAT
+		case 5u: return vec4(uintBitsToFloat(attr.v[w]), uintBitsToFloat(attr.v[w + 1u]), 0.0, 0.0); // RG_FLOAT
+		case 6u: return vec4(uintBitsToFloat(attr.v[w]), uintBitsToFloat(attr.v[w + 1u]), uintBitsToFloat(attr.v[w + 2u]), 0.0); // RGB_FLOAT
+		default: return vec4(uintBitsToFloat(attr.v[w]), uintBitsToFloat(attr.v[w + 1u]), uintBitsToFloat(attr.v[w + 2u]), uintBitsToFloat(attr.v[w + 3u])); // RGBA_FLOAT
+	}
+}
+
+vec4 fetch_custom0(in GeometryData geom, uint i0, uint i1, uint i2, vec3 bary) {
+	if (geom.custom0_byte_offset == OFFSET_NONE || geom.attribute_address == 0ul) {
+		return vec4(0.0);
+	}
+	Uint32Buffer attr = Uint32Buffer(geom.attribute_address);
+	return bary.x * fetch_custom0_vertex(geom, attr, i0) + bary.y * fetch_custom0_vertex(geom, attr, i1) + bary.z * fetch_custom0_vertex(geom, attr, i2);
+}
+
+// ============================================================================
 // TBN FETCHING
 // ============================================================================
 void axis_angle_to_tbn(vec3 axis, float angle, out vec3 tangent, out vec3 binormal, out vec3 normal) {

@@ -27,6 +27,13 @@ GeometryData rt_geom = geometries[rt_geometry_idx];
 #ifdef RT_USES_INSTANCE_CUSTOM
 instance_custom = fetch_instance_custom(rt_geom, uint(gl_PrimitiveID));
 #endif
+#ifdef CUSTOM0_USED
+{
+	uint rt_c0_i0, rt_c0_i1, rt_c0_i2;
+	get_triangle_indices(rt_geom, rt_c0_i0, rt_c0_i1, rt_c0_i2);
+	custom0_attrib = fetch_custom0(rt_geom, rt_c0_i0, rt_c0_i1, rt_c0_i2, vec3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y));
+}
+#endif
 read_model_matrix = mat4(gl_ObjectToWorldEXT);
 // Matches the rasterizer's uniform-scale case; instance scale flags that would
 // select the inverse-transpose form are not available to hit shaders.

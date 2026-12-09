@@ -1279,6 +1279,11 @@ SceneShaderRaytracing::PipelineBuildTask *SceneShaderRaytracing::_make_pipeline_
 		if (entry.uses_instance_custom) {
 			tex_defines += "#define RT_USES_INSTANCE_CUSTOM\n";
 		}
+		// The raster usage defines do not reach RT hit stages; CUSTOM0 (renamed custom0_attrib) is fetched per hit
+		// in raytracing_custom_fragment_inc.glsl only when the material reads it.
+		if (entry.vertex_code.contains("custom0_attrib") || entry.fragment_code.contains("custom0_attrib")) {
+			tex_defines += "#define CUSTOM0_USED\n";
+		}
 
 		String vertex_function;
 		String vertex_call;

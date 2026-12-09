@@ -2435,6 +2435,8 @@ static void _fill_surface_geometry_data(
 	geom.uv_byte_offset = RT_OFFSET_NONE;
 	geom.uv2_byte_offset = RT_OFFSET_NONE;
 	geom.color_byte_offset = RT_OFFSET_NONE;
+	geom.custom0_byte_offset = RT_OFFSET_NONE;
+	geom.custom0_format = 0;
 
 	if (surface_format & RSE::ARRAY_FORMAT_COLOR) {
 		geom.color_byte_offset = attrib_offset;
@@ -2453,6 +2455,10 @@ static void _fill_surface_geometry_data(
 		if (surface_format & (1ULL << (RSE::ARRAY_CUSTOM0 + ci))) {
 			uint32_t fmt = (surface_format >> fmt_shift[ci]) & RSE::ARRAY_FORMAT_CUSTOM_MASK;
 			const uint32_t fmtsize[RSE::ARRAY_CUSTOM_MAX] = { 4, 4, 4, 8, 4, 8, 12, 16 };
+			if (ci == 0) {
+				geom.custom0_byte_offset = attrib_offset;
+				geom.custom0_format = fmt;
+			}
 			attrib_offset += fmtsize[fmt];
 		}
 	}
@@ -4483,6 +4489,7 @@ void RTTlasBuilder::_add_procedural_instance(const Instance &p_inst, const Insta
 	geom.uv_byte_offset = RT_OFFSET_NONE;
 	geom.uv2_byte_offset = RT_OFFSET_NONE;
 	geom.color_byte_offset = RT_OFFSET_NONE;
+	geom.custom0_byte_offset = RT_OFFSET_NONE;
 	geom.aabb_size_x = (float)ps->culling_aabb.size.x;
 	geom.aabb_size_y = (float)ps->culling_aabb.size.y;
 	geom.aabb_size_z = (float)ps->culling_aabb.size.z;
