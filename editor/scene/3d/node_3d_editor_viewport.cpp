@@ -3737,6 +3737,37 @@ void Node3DEditorViewport::_notification(int p_what) {
 				text += vformat(TTR("Primitives: %d"), viewport->get_render_info(Viewport::RENDER_INFO_TYPE_VISIBLE, Viewport::RENDER_INFO_PRIMITIVES_IN_FRAME)) + "\n";
 				text += vformat(TTR("Draw Calls: %d"), viewport->get_render_info(Viewport::RENDER_INFO_TYPE_VISIBLE, Viewport::RENDER_INFO_DRAW_CALLS_IN_FRAME));
 
+				auto rt_info = [&](Viewport::RenderInfo p_info) {
+					return viewport->get_render_info(Viewport::RENDER_INFO_TYPE_VISIBLE, p_info);
+				};
+				const int rt_tlas = rt_info(Viewport::RENDER_INFO_RT_TLAS_INSTANCES);
+				if (rt_tlas > 0) {
+					text += "\n";
+					text += "\n" + vformat(TTR("RT TLAS Instances: %d"), rt_tlas) + "\n";
+					text += vformat(TTR("RT BLAS Builds: %d (%d tris)"), rt_info(Viewport::RENDER_INFO_RT_BLAS_BUILDS), rt_info(Viewport::RENDER_INFO_RT_TRIANGLES_BUILT)) + "\n";
+					text += vformat(TTR("RT BLAS Refits: %d (%d tris)"), rt_info(Viewport::RENDER_INFO_RT_BLAS_REFITS), rt_info(Viewport::RENDER_INFO_RT_TRIANGLES_REFIT));
+
+					const int rt_updated = rt_info(Viewport::RENDER_INFO_RT_DYNAMIC_UPDATED);
+					const int rt_held = rt_info(Viewport::RENDER_INFO_RT_DYNAMIC_HELD);
+					const int rt_limited = rt_info(Viewport::RENDER_INFO_RT_DYNAMIC_BUDGET_LIMITED);
+					if (rt_updated + rt_held + rt_limited > 0) {
+						text += "\n" + vformat(TTR("RT Dynamic: %d updated, %d held, %d budget-limited"), rt_updated, rt_held, rt_limited);
+					}
+					const int rt_rebakes = rt_info(Viewport::RENDER_INFO_RT_DYNAMIC_REBAKES);
+					if (rt_rebakes > 0) {
+						text += "\n" + vformat(TTR("RT Rebakes: %d (%d verts)"), rt_rebakes, rt_info(Viewport::RENDER_INFO_RT_DYNAMIC_REBAKE_VERTICES));
+					}
+					const int rt_captured = rt_info(Viewport::RENDER_INFO_RT_CAPTURED_MESHES);
+					if (rt_captured > 0) {
+						text += "\n" + vformat(TTR("RT Captures: %d (%d verts)"), rt_captured, rt_info(Viewport::RENDER_INFO_RT_CAPTURED_VERTICES));
+					}
+					auto rt_mb = [&](Viewport::RenderInfo p_kb_info) {
+						return (int64_t(rt_info(p_kb_info)) + 999) / 1000;
+					};
+					text += "\n" + vformat(TTR("RT AS Scratch: %04d / %04d MB (%03d rollovers)"), rt_mb(Viewport::RENDER_INFO_RT_SCRATCH_USED_KB), rt_mb(Viewport::RENDER_INFO_RT_SCRATCH_SIZE_KB), rt_info(Viewport::RENDER_INFO_RT_SCRATCH_ROLLOVERS));
+					text += "\n" + vformat(TTR("RT Capture Arena: %04d / %04d MB"), rt_mb(Viewport::RENDER_INFO_RT_CAPTURE_ARENA_USED_KB), rt_mb(Viewport::RENDER_INFO_RT_CAPTURE_ARENA_SIZE_KB));
+				}
+
 				info_label->set_text(text);
 			}
 
@@ -4655,7 +4686,12 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 		case VIEW_DISPLAY_DEBUG_CLUSTER_REFLECTION_PROBES:
 		case VIEW_DISPLAY_DEBUG_OCCLUDERS:
 		case VIEW_DISPLAY_MOTION_VECTORS:
-		case VIEW_DISPLAY_INTERNAL_BUFFER: {
+		case VIEW_DISPLAY_INTERNAL_BUFFER:
+		case VIEW_DISPLAY_DEBUG_DLSS_RR_DIFFUSE_ALBEDO:
+		case VIEW_DISPLAY_DEBUG_DLSS_RR_SPECULAR_ALBEDO:
+		case VIEW_DISPLAY_DEBUG_DLSS_RR_NORMAL_ROUGHNESS:
+		case VIEW_DISPLAY_DEBUG_DLSS_RR_SPECULAR_MOTION_VECTORS:
+		case VIEW_DISPLAY_DEBUG_RECONSTRUCTED_DEPTH: {
 			static const int display_options[] = {
 				VIEW_DISPLAY_NORMAL,
 				VIEW_DISPLAY_WIREFRAME,
@@ -4686,6 +4722,11 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				VIEW_DISPLAY_DEBUG_OCCLUDERS,
 				VIEW_DISPLAY_MOTION_VECTORS,
 				VIEW_DISPLAY_INTERNAL_BUFFER,
+				VIEW_DISPLAY_DEBUG_DLSS_RR_DIFFUSE_ALBEDO,
+				VIEW_DISPLAY_DEBUG_DLSS_RR_SPECULAR_ALBEDO,
+				VIEW_DISPLAY_DEBUG_DLSS_RR_NORMAL_ROUGHNESS,
+				VIEW_DISPLAY_DEBUG_DLSS_RR_SPECULAR_MOTION_VECTORS,
+				VIEW_DISPLAY_DEBUG_RECONSTRUCTED_DEPTH,
 				VIEW_MAX
 			};
 			static const Viewport::DebugDraw debug_draw_modes[] = {
@@ -4718,6 +4759,11 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				Viewport::DEBUG_DRAW_OCCLUDERS,
 				Viewport::DEBUG_DRAW_MOTION_VECTORS,
 				Viewport::DEBUG_DRAW_INTERNAL_BUFFER,
+				Viewport::DEBUG_DRAW_DLSS_RR_DIFFUSE_ALBEDO,
+				Viewport::DEBUG_DRAW_DLSS_RR_SPECULAR_ALBEDO,
+				Viewport::DEBUG_DRAW_DLSS_RR_NORMAL_ROUGHNESS,
+				Viewport::DEBUG_DRAW_DLSS_RR_SPECULAR_MOTION_VECTORS,
+				Viewport::DEBUG_DRAW_RECONSTRUCTED_DEPTH,
 			};
 
 			for (int idx = 0; display_options[idx] != VIEW_MAX; idx++) {
@@ -7067,6 +7113,17 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 			TTRC("Represents motion vectors with colored lines in the direction of motion. Gray dots represent areas with no per-pixel motion."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Internal Buffer"), VIEW_DISPLAY_INTERNAL_BUFFER, SupportedRenderingMethods::FORWARD_PLUS_MOBILE,
 			TTRC("Shows the scene rendered in linear colorspace before any tonemapping or post-processing."));
+	display_submenu->add_separator();
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("DLSS RR Diffuse Albedo"), VIEW_DISPLAY_DEBUG_DLSS_RR_DIFFUSE_ALBEDO, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the DLSS Ray Reconstruction diffuse albedo output buffer. Requires raytracing with DLSS RR enabled."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("DLSS RR Specular Albedo"), VIEW_DISPLAY_DEBUG_DLSS_RR_SPECULAR_ALBEDO, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the DLSS Ray Reconstruction specular albedo output buffer. Requires raytracing with DLSS RR enabled."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("DLSS RR Normal/Roughness"), VIEW_DISPLAY_DEBUG_DLSS_RR_NORMAL_ROUGHNESS, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the DLSS Ray Reconstruction normal and roughness output buffer. Requires raytracing with DLSS RR enabled."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("DLSS RR Specular Motion Vectors"), VIEW_DISPLAY_DEBUG_DLSS_RR_SPECULAR_MOTION_VECTORS, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the DLSS Ray Reconstruction specular hit distance output buffer. Requires raytracing with DLSS RR enabled."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Reconstructed Depth"), VIEW_DISPLAY_DEBUG_RECONSTRUCTED_DEPTH, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the reconstructed full-resolution depth buffer. Requires DLSS RR path tracing with upscaling."));
 	view_display_menu->get_popup()->add_submenu_node_item(TTRC("Display Advanced..."), display_submenu, VIEW_DISPLAY_ADVANCED);
 
 	view_display_menu->get_popup()->add_separator();
