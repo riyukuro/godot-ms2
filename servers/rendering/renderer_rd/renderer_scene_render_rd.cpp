@@ -508,11 +508,15 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	// Reconstruct full-resolution depth from low-res depth buffer using
 	// color-guided bilateral upsampling with motion-vector temporal accumulation.
 	bool has_reconstructed_depth = false;
-	if (can_use_effects && can_use_storage && use_upscaled_texture && depth_reconstruct && rb->get_depth_reconstruct_requested()) {
+	if (can_use_effects && can_use_storage && use_upscaled_texture && rb->get_depth_reconstruct_requested()) {
 		Size2i internal_size = rb->get_internal_size();
 		bool size_differs = (internal_size.x != target_size.x) || (internal_size.y != target_size.y);
 		if (size_differs) {
 			RENDER_TIMESTAMP("Depth Reconstruct");
+			if (!depth_reconstruct) {
+				// Made on first use: only the path tracer requests it, so the compute pipeline is not built otherwise.
+				depth_reconstruct = memnew(RendererRD::DepthReconstruct);
+			}
 			RD::get_singleton()->draw_command_begin_label("Depth Reconstruct");
 
 			uint32_t depth_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
@@ -2019,9 +2023,6 @@ void RendererSceneRenderRD::init() {
 
 	bokeh_dof = memnew(RendererRD::BokehDOF(!can_use_storage));
 	copy_effects = memnew(RendererRD::CopyEffects(raster_effects));
-	if (can_use_storage) {
-		depth_reconstruct = memnew(RendererRD::DepthReconstruct);
-	}
 	debug_effects = memnew(RendererRD::DebugEffects);
 	luminance = memnew(RendererRD::Luminance(!can_use_storage));
 	smaa = memnew(RendererRD::SMAA);
