@@ -339,6 +339,8 @@ public:
 			bool uses_normal_texture = false;
 			bool force_opaque = false; // render_mode rt_force_opaque
 			bool force_transparent = false; // render_mode rt_force_transparent
+			bool unshaded = false; // render_mode unshaded in the RT-preprocessed code
+			bool fog_disabled = false;
 		};
 		RTClassification *rt = nullptr;
 

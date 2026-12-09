@@ -2633,6 +2633,13 @@ static void pack_uniform(const ShaderLanguage::ShaderNode::Uniform &u, const Var
 				fv[0] = _def_real(u, 0);
 				fv[1] = _def_real(u, 1);
 				fv[2] = _def_real(u, 2);
+				if (u.hint == SL::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
+					// Shader defaults are sRGB like set values; the rasterizer linearises both.
+					Color c = Color(fv[0], fv[1], fv[2]).srgb_to_linear();
+					fv[0] = c.r;
+					fv[1] = c.g;
+					fv[2] = c.b;
+				}
 			}
 			memcpy(dst, fv, 12);
 		} break;
@@ -2656,6 +2663,12 @@ static void pack_uniform(const ShaderLanguage::ShaderNode::Uniform &u, const Var
 			} else {
 				for (int i = 0; i < 4; i++) {
 					fv[i] = _def_real(u, i);
+				}
+				if (u.hint == SL::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
+					Color c = Color(fv[0], fv[1], fv[2], fv[3]).srgb_to_linear();
+					fv[0] = c.r;
+					fv[1] = c.g;
+					fv[2] = c.b;
 				}
 			}
 			memcpy(dst, fv, 16);
@@ -3989,10 +4002,10 @@ static uint32_t _rt_surface_mat_flags(const SceneShaderForwardClustered::ShaderD
 	uint32_t flags = 0u;
 	if (sd) {
 		flags |= rt_material_shading_mode_flags(sd->diffuse_mode, sd->specular_mode);
-		if (sd->unshaded) {
+		if (sd->rt ? sd->rt->unshaded : sd->unshaded) {
 			flags |= RT_MAT_FLAG_UNSHADED;
 		}
-		if (sd->fog_disabled) {
+		if (sd->rt ? sd->rt->fog_disabled : sd->fog_disabled) {
 			flags |= RT_MAT_FLAG_FOG_DISABLED;
 		}
 	}
