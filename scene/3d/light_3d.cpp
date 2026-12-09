@@ -166,6 +166,8 @@ void Light3D::set_allow_contact_shadows(bool p_enable) {
 
 bool Light3D::get_allow_contact_shadows() const {
 	return allow_contact_shadows;
+}
+
 void Light3D::set_shadow_renderers(BitField<RSE::ShadowRenderer> p_renderers) {
 	shadow_renderers = p_renderers;
 	RS::get_singleton()->light_set_shadow_renderers(light, shadow_renderers);

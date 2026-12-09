@@ -812,12 +812,19 @@ protected:
 		RD_BIND(Variant::INT, RDAccelerationStructureGeometry, aabb_stride);
 		RD_BIND(Variant::INT, RDAccelerationStructureGeometry, aabb_count);
 
-		BIND_ENUM_CONSTANT(TYPE_TRIANGLES);
-		BIND_ENUM_CONSTANT(TYPE_AABBS);
+		_bind_type_constants();
 	}
+
+	// Defined after VARIANT_ENUM_CAST below: binding an enum constant needs the enum's type info.
+	static void _bind_type_constants();
 };
 
 VARIANT_ENUM_CAST(RDAccelerationStructureGeometry::Type);
+
+inline void RDAccelerationStructureGeometry::_bind_type_constants() {
+	BIND_ENUM_CONSTANT(TYPE_TRIANGLES);
+	BIND_ENUM_CONSTANT(TYPE_AABBS);
+}
 
 class RDAccelerationStructureInstance : public RefCounted {
 	GDCLASS(RDAccelerationStructureInstance, RefCounted)
