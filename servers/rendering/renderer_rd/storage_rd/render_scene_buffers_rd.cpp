@@ -510,6 +510,15 @@ void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
 	}
 }
 
+void RenderSceneBuffersRD::free_texture(const StringName &p_context, const StringName &p_texture_name) {
+	NTKey key(p_context, p_texture_name);
+	NamedTexture *named_texture = named_textures.getptr(key);
+	if (named_texture) {
+		free_named_texture(*named_texture);
+		named_textures.erase(key);
+	}
+}
+
 // Allocate shared buffers
 void RenderSceneBuffersRD::allocate_blur_textures() {
 	if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0)) {

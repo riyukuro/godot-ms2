@@ -135,6 +135,10 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 			}
 			rb->set_depth_reconstruct_requested(false);
 		}
+		if (raytracing && !is_reflection_probe) {
+			// Frees what this view traced with, and everything once no view traces.
+			raytracing->release_untraced_view(rb.ptr(), p_render_data->viewport);
+		}
 		RenderForwardClustered::_render_scene(p_render_data, p_default_bg_color);
 		return;
 	}

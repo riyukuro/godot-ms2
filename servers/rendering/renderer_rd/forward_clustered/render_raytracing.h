@@ -1112,6 +1112,7 @@ struct RTViewportState {
 	HashSet<RID> selected_decals; // Last frame's selection while over budget (hysteresis).
 
 	uint32_t frame_counter = 0;
+	uint32_t last_traced_frame = 0; // Frame of the last build_tlas; old states are freed (RT_VIEWPORT_STATE_TTL).
 
 	// Set per frame: the screen-space sky texture was drawn and primary-ray
 	// misses should read it instead of the prefiltered radiance octmap.
@@ -1300,6 +1301,22 @@ class RenderRaytracing {
 	RTMeshGroupEntry *_process_mesh_group(const RTMeshGroupKey &p_key, Span<const RTPlanSurface> p_members, LocalVector<RID> &r_dirty_blas_list);
 	void _trim_mesh_group_variants(uint64_t p_mesh_id);
 	void _evict_dead_mesh_groups();
+
+	// Frees what freed meshes, materials and environments left in the caches (a field change frees them all), and
+	// the geometry of meshes and MultiMeshes no instance uses any more.
+	// The surface, material and MultiMesh caches are checked a bounded slice per frame, resuming at the cursor.
+	uint32_t surface_sweep_cursor = 0; // Next surface_chunks index (one chunk per mesh).
+	uint32_t material_sweep_cursor = 0; // Next material_chunks index.
+	void _sweep_dead_surfaces();
+	void _sweep_dead_materials();
+	uint32_t multimesh_sweep_cursor = 0; // Next mm_handles index.
+	void _sweep_unused_multimeshes();
+	void _free_material_entry(RTMaterialCacheEntry &r_entry);
+	void _evict_stale_viewport_states(const RTViewportState *p_keep, uint32_t p_frame);
+	uint32_t last_traced_frame = 0; // Frame of the last build_tlas of any view.
+	bool traced_since_release = false; // Something was traced since _release_all() last freed everything.
+	uint32_t cache_sweep_frame = UINT32_MAX; // Frame the surface and material caches were last swept.
+	void _release_all();
 
 	LocalVector<uint32_t> material_free_slots;
 	uint32_t next_material_slot = 0;
@@ -1538,6 +1555,10 @@ public:
 
 	void copy_output_texture(const RenderDataRD *p_render_data);
 	void free_viewport_state(RenderSceneBuffersRD *p_render_buffers);
+	// A view drawn without tracing: frees its traced state and RT output textures. Once no view has traced for
+	// RT_IDLE_RELEASE_FRAMES, frees every cache too (BLAS, materials, captures), so turning the path tracer off
+	// gives its memory back.
+	void release_untraced_view(RenderSceneBuffersRD *p_render_buffers, RID p_viewport);
 
 	// Raytracing output textures (stored on the render buffers via named scopes).
 	void rt_ensure_textures(RenderSceneBuffersRD *p_render_buffers);

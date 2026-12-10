@@ -547,6 +547,7 @@ RTViewportState *RenderRaytracing::_get_or_create_viewport_state(const RenderDat
 	}
 	RTViewportState *state = memnew(RTViewportState);
 	state->render_buffers = p_render_data->render_buffers.ptr();
+	state->last_traced_frame = RSG::rasterizer->get_frame_number();
 	viewport_states.insert(key, state);
 	return state;
 }
@@ -920,6 +921,233 @@ void RenderRaytracing::cleanup_caches() {
 }
 
 // ---------------------------------------------------------------------------
+// Freeing what freed meshes, materials, environments and untraced views left
+// ---------------------------------------------------------------------------
+
+namespace {
+// A view's traced state is freed once the view has not traced for this many frames.
+constexpr uint32_t RT_VIEWPORT_STATE_TTL = 120;
+// Every cache is freed once no view has traced for this many frames.
+constexpr uint32_t RT_IDLE_RELEASE_FRAMES = 120;
+// Surface cache chunks (one mesh each) checked per frame.
+constexpr uint32_t RT_SURFACE_SWEEP_CHUNKS = 64;
+// Material cache entries checked per frame.
+constexpr uint32_t RT_MATERIAL_SWEEP_ENTRIES = 1024;
+// MultiMeshes (merged BLAS handle sets) checked per frame.
+constexpr uint32_t RT_MULTIMESH_SWEEP_ENTRIES = 256;
+// Geometry of a mesh or MultiMesh that no instance uses is freed once it has not been traced for this many frames.
+// A mesh resource can outlive its nodes (held by a script or a resource cache), and the grace keeps meshes that are
+// traced without an instance of their own (particle draw passes) while they are drawn.
+constexpr uint32_t RT_UNREFERENCED_GRACE_FRAMES = 120;
+} // namespace
+
+void RenderRaytracing::_evict_stale_viewport_states(const RTViewportState *p_keep, uint32_t p_frame) {
+	RendererEnvironmentStorage *environment_storage = RendererEnvironmentStorage::get_singleton();
+	LocalVector<RTViewportStateKey> stale;
+	for (const KeyValue<RTViewportStateKey, RTViewportState *> &kv : viewport_states) {
+		if (kv.value == p_keep) {
+			continue;
+		}
+		const bool environment_freed = kv.key.environment.is_valid() && !environment_storage->is_environment(kv.key.environment);
+		if (environment_freed || p_frame - kv.value->last_traced_frame > RT_VIEWPORT_STATE_TTL) {
+			stale.push_back(kv.key);
+		}
+	}
+	for (const RTViewportStateKey &key : stale) {
+		_free_viewport_state_internal(viewport_states[key]);
+		viewport_states.erase(key);
+	}
+}
+
+// A surface entry belongs to the mesh whose local index is its chunk index (see _surface_cache_key()). Frees the entries of
+// freed meshes, and of meshes no instance uses that were not traced for RT_UNREFERENCED_GRACE_FRAMES.
+void RenderRaytracing::_sweep_dead_surfaces() {
+	const uint32_t chunk_count = surface_chunks.size();
+	if (chunk_count == 0) {
+		return;
+	}
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const uint32_t current_frame = RSG::rasterizer->get_frame_number();
+	bool freed = false;
+	for (uint32_t n = 0; n < MIN(chunk_count, RT_SURFACE_SWEEP_CHUNKS); n++) {
+		if (surface_sweep_cursor >= chunk_count) {
+			surface_sweep_cursor = 0;
+		}
+		const uint32_t chunk_idx = surface_sweep_cursor++;
+		RTCacheEntry *chunk = surface_chunks[chunk_idx];
+		if (!chunk) {
+			continue;
+		}
+		bool chunk_used = false;
+		// The mesh of the last version looked up, and whether it is used, so a mesh is looked up once.
+		uint32_t checked_version = UINT32_MAX;
+		bool mesh_owned = false;
+		bool mesh_instanced = false;
+		for (uint32_t j = 0; j < RT_CACHE_CHUNK_SIZE; j++) {
+			RTCacheEntry &entry = chunk[j];
+			if (!entry.ptr) {
+				continue;
+			}
+			if (entry.cached_rid_version != checked_version) {
+				checked_version = entry.cached_rid_version;
+				const RID mesh = RID::from_uint64((uint64_t(checked_version) << 32) | chunk_idx);
+				mesh_owned = mesh_storage->owns_mesh(mesh);
+				mesh_instanced = mesh_owned && mesh_storage->mesh_get_dependency(mesh)->has_instances();
+			}
+			const bool live = entry.last_used_frame == current_frame ||
+					(mesh_owned && (mesh_instanced || current_frame - entry.last_used_frame <= RT_UNREFERENCED_GRACE_FRAMES));
+			if (live) {
+				chunk_used = true;
+				continue;
+			}
+			_free_blas_resources(blas_transform_pool, entry.ptr->blas, &entry.ptr->blas_transform, 1);
+			memdelete(entry.ptr);
+			entry = RTCacheEntry();
+			freed = true;
+		}
+		if (!chunk_used) {
+			memdelete_arr(chunk);
+			surface_chunks.set(chunk_idx, nullptr);
+		}
+	}
+	if (freed) {
+		// Cached plans name surface cache entries.
+		material_slot_version++;
+	}
+}
+
+// Merged MultiMesh entries are keyed by the MultiMesh's RID local index (see _shared_merged_mm_handle()). Frees the
+// entries of freed MultiMeshes, and of MultiMeshes no instance uses that were not traced for
+// RT_UNREFERENCED_GRACE_FRAMES, instead of keeping them for the whole MultiMesh cache TTL.
+void RenderRaytracing::_sweep_unused_multimeshes() {
+	const uint32_t count = mm_handles.size();
+	if (count == 0) {
+		return;
+	}
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const uint32_t current_frame = RSG::rasterizer->get_frame_number();
+	for (uint32_t n = 0; n < MIN(count, RT_MULTIMESH_SWEEP_ENTRIES); n++) {
+		if (multimesh_sweep_cursor >= count) {
+			multimesh_sweep_cursor = 0;
+		}
+		const uint32_t li = multimesh_sweep_cursor++;
+		MMSurfaceHandles &handles = mm_handles[li];
+		if (handles.per_surface.is_empty()) {
+			continue;
+		}
+		const RID multimesh = RID::from_uint64((uint64_t(handles.mm_validator) << 32) | li);
+		if (mesh_storage->owns_multimesh(multimesh)) {
+			if (mesh_storage->multimesh_get_dependency(multimesh)->has_instances()) {
+				continue;
+			}
+			bool recent = false;
+			for (const RID &handle : handles.per_surface) {
+				const RTMergedMMEntry *entry = merged_mm_pool.get_or_null(handle);
+				if (entry && current_frame - entry->last_used_frame <= RT_UNREFERENCED_GRACE_FRAMES) {
+					recent = true;
+					break;
+				}
+			}
+			if (recent) {
+				continue;
+			}
+		}
+		for (const RID &handle : handles.per_surface) {
+			_free_merged_mm_entry(handle);
+		}
+		handles.per_surface.reset();
+	}
+}
+
+void RenderRaytracing::_free_material_entry(RTMaterialCacheEntry &r_entry) {
+	_mat_free_dedicated_buffer(r_entry.ptr);
+	if (r_entry.ptr->uniform_pool_slot != UINT32_MAX) {
+		mat_ubo_pool_release(r_entry.ptr->uniform_pool_slot);
+	}
+	memdelete(r_entry.ptr);
+	r_entry = RTMaterialCacheEntry();
+}
+
+void RenderRaytracing::_sweep_dead_materials() {
+	const uint32_t entry_count = material_chunks.size() * RT_CACHE_CHUNK_SIZE;
+	if (entry_count == 0) {
+		return;
+	}
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	const uint32_t current_frame = RSG::rasterizer->get_frame_number();
+	bool freed = false;
+	for (uint32_t n = 0; n < MIN(entry_count, RT_MATERIAL_SWEEP_ENTRIES); n++) {
+		if (material_sweep_cursor >= entry_count) {
+			material_sweep_cursor = 0;
+		}
+		const uint32_t slot = material_sweep_cursor++;
+		RTMaterialCacheEntry *chunk = material_chunks[slot >> RT_CACHE_CHUNK_SHIFT];
+		if (!chunk) {
+			material_sweep_cursor = ((slot >> RT_CACHE_CHUNK_SHIFT) + 1) << RT_CACHE_CHUNK_SHIFT;
+			continue;
+		}
+		RTMaterialCacheEntry &entry = chunk[slot & RT_CACHE_CHUNK_MASK];
+		if (!entry.ptr || entry.last_used_frame == current_frame ||
+				material_storage->owns_material(RID::from_uint64((uint64_t(entry.cached_rid_version) << 32) | slot))) {
+			continue;
+		}
+		_free_material_entry(entry);
+		freed = true;
+	}
+	if (freed) {
+		// Cached plans name material cache slots.
+		material_slot_version++;
+	}
+}
+
+void RenderRaytracing::_release_all() {
+	for (KeyValue<RTViewportStateKey, RTViewportState *> &kv : viewport_states) {
+		_free_viewport_state_internal(kv.value);
+	}
+	viewport_states.clear();
+	cleanup_caches();
+	_free_rid_if_valid(mat_ubo_pool_buffer);
+	mat_ubo_pool_bda = 0;
+	mat_ubo_pool_free_slots.clear();
+	mat_ubo_pool_free_count = 0;
+	mat_ubo_pool_next_slot = 0;
+	surface_sweep_cursor = 0;
+	material_sweep_cursor = 0;
+	multimesh_sweep_cursor = 0;
+	material_slot_version++;
+	traced_since_release = false;
+}
+
+void RenderRaytracing::release_untraced_view(RenderSceneBuffersRD *p_render_buffers, RID p_viewport) {
+	bool buffers_traced = false; // Another viewport still traces into these render buffers.
+	if (!viewport_states.is_empty()) {
+		LocalVector<RTViewportStateKey> to_remove;
+		for (const KeyValue<RTViewportStateKey, RTViewportState *> &kv : viewport_states) {
+			if (kv.key.render_buffers != p_render_buffers) {
+				continue;
+			}
+			if (kv.key.viewport == p_viewport) {
+				to_remove.push_back(kv.key);
+			} else {
+				buffers_traced = true;
+			}
+		}
+		for (const RTViewportStateKey &key : to_remove) {
+			_free_viewport_state_internal(viewport_states[key]);
+			viewport_states.erase(key);
+		}
+	}
+	if (p_render_buffers && !buffers_traced) {
+		p_render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RAYTRACING);
+		p_render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RT_DEPTH);
+		p_render_buffers->free_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RT_SKY);
+	}
+	if (traced_since_release && uint32_t(RSG::rasterizer->get_frame_number()) - last_traced_frame >= RT_IDLE_RELEASE_FRAMES) {
+		_release_all();
+	}
+}
+
+// ---------------------------------------------------------------------------
 // RID helpers
 // ---------------------------------------------------------------------------
 
@@ -1196,6 +1424,12 @@ void RenderRaytracing::prepare_frame() {
 	_rt_prune_handle_map(shared_captured_mm_entries, shared_captured_mm_prune, merged_mm_pool);
 
 	_evict_dead_mesh_groups();
+	if (cache_sweep_frame != current_frame) {
+		cache_sweep_frame = current_frame;
+		_sweep_dead_surfaces();
+		_sweep_dead_materials();
+		_sweep_unused_multimeshes();
+	}
 
 	// Finish async HG compiles so live_ready_mask matches this frame (sync path fills at build_tlas end).
 	SceneShaderRaytracing::get_singleton()->drain_completed_compiles();
@@ -5109,6 +5343,12 @@ RTViewportState *RenderRaytracing::build_tlas(const RenderDataRD *p_render_data,
 	if (!state) {
 		return nullptr;
 	}
+
+	const uint32_t traced_frame = RSG::rasterizer->get_frame_number();
+	state->last_traced_frame = traced_frame;
+	last_traced_frame = traced_frame;
+	traced_since_release = true;
+	_evict_stale_viewport_states(state, traced_frame);
 
 	prepare_frame();
 	frame_incomplete = false;
