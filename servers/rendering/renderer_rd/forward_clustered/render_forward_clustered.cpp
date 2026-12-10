@@ -992,6 +992,7 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 }
 void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi, bool p_using_opaque_gi, bool p_using_motion_pass, bool p_append, bool p_alpha_only) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	uint64_t frame = RSG::rasterizer->get_frame_number();
 
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		scene_state.used_sss = false;
@@ -1078,9 +1079,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					flags |= INSTANCE_DATA_FLAGS_DYNAMIC;
 				}
 			}
-
-			// Age-out is handled in the pre-pass (_age_out_motion_vectors) which
-			// covers both raster-only and RT-only instances before this loop runs.
 
 			// Alpha-only (RT path): skip instances with no transparent/fading
 			// surfaces; opaque geometry is in the TLAS. Uses rt_pass_flags so
@@ -1190,8 +1188,11 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			lod_distance = surface_distance.length();
 		}
 
-		// Motion-vector age-out is handled in the pre-pass (_age_out_motion_vectors),
-		// which covers both raster-only and RT-only instances before this loop runs.
+		// Path traced frames age motion vectors in their own pre-pass (one frame later, for the ray traced history).
+		if (unlikely(!motion_age_out_external && inst->transform_status != GeometryInstanceForwardClustered::TransformStatus::NONE && frame > inst->prev_transform_change_frame && inst->prev_transform_change_frame)) {
+			inst->prev_transform = inst->transform;
+			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
+		}
 
 		while (surf) {
 			surf->sort.uses_forward_gi = 0;

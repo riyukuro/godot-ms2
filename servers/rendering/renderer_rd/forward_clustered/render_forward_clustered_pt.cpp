@@ -126,9 +126,8 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 	if (!timing_enabled && rb->has_texture(RB_SCOPE_RT_TIMING, RB_TEX_RT_TIMING)) {
 		rb->clear_context(RB_SCOPE_RT_TIMING);
 	}
+	motion_age_out_external = use_rt;
 	if (!use_rt) {
-		_age_out_motion_vectors(p_render_data);
-
 		// Path tracing is off for this view: drop any DLSS Ray Reconstruction state
 		if (rb_data.is_valid()) {
 			if (raytracing && raytracing->dlss_rr_has_buffers(rb.ptr())) {
