@@ -670,7 +670,9 @@ void BaseMaterial3D::_update_shader() {
 		return; //no update required in the end
 	}
 
-	{
+	// Only read by the path tracer, which needs rendering/pathtracing/enabled (read at startup).
+	static const bool pathtracing_enabled = ProjectSettings::get_singleton()->get_setting("rendering/pathtracing/enabled", false);
+	if (pathtracing_enabled) {
 		// State compiled into the generated code below, which the path tracer's fixed-function hit group never runs.
 		RTBaseMaterialState rt;
 		rt.uv1_triplanar = flags[FLAG_UV1_USE_TRIPLANAR];
@@ -1071,9 +1073,11 @@ uniform bool particles_anim_loop;
 uniform sampler2D texture_emission : source_color, hint_default_black, %s;
 uniform vec4 emission : source_color;
 uniform float emission_energy : hint_range(0.0, 100.0, 0.01);
-uniform float emission_indirect_energy : hint_range(0.0, 100.0, 0.01);
 )",
 				texfilter_str);
+		if (mk.emission_indirect) {
+			code += "uniform float emission_indirect_energy : hint_range(0.0, 100.0, 0.01);\n";
+		}
 	}
 
 	if (features[FEATURE_REFRACTION]) {
@@ -1803,7 +1807,10 @@ void fragment() {)";
 	EMISSION = (emission.rgb * emission_tex) * emission_energy;
 )";
 		}
-		code += "	EMISSION_INDIRECT = emission_indirect_energy;\n";
+		if (mk.emission_indirect) {
+			// EMISSION_INDIRECT defaults to 1.0, so the uniform is only declared for other values.
+			code += "	EMISSION_INDIRECT = emission_indirect_energy;\n";
+		}
 	}
 
 	if (features[FEATURE_REFRACTION]) {
@@ -2267,8 +2274,16 @@ float BaseMaterial3D::get_emission_intensity() const {
 }
 
 void BaseMaterial3D::set_emission_indirect_energy(float p_emission_indirect_energy) {
+	const bool was_default = emission_indirect_energy == 1.0f;
 	emission_indirect_energy = p_emission_indirect_energy;
+	const bool is_default = emission_indirect_energy == 1.0f;
+	if (was_default && is_default) {
+		return; // Nothing declared or stored for the default.
+	}
 	_material_set_param(shader_names->emission_indirect_energy, p_emission_indirect_energy);
+	if (was_default != is_default && features[FEATURE_EMISSION]) {
+		_queue_shader_change();
+	}
 }
 
 float BaseMaterial3D::get_emission_indirect_energy() const {

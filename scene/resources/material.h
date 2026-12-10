@@ -388,6 +388,7 @@ private:
 		uint64_t grow : 1;
 		uint64_t proximity_fade : 1;
 		uint64_t orm : 1;
+		uint64_t emission_indirect : 1;
 
 		// flag bitfield
 		uint32_t feature_mask;
@@ -442,6 +443,7 @@ private:
 		mk.emission_op = emission_op;
 		mk.alpha_antialiasing_mode = alpha_antialiasing_mode;
 		mk.orm = orm;
+		mk.emission_indirect = features[FEATURE_EMISSION] && emission_indirect_energy != 1.0f;
 
 		mk.stencil_mode = stencil_mode;
 		mk.stencil_flags = stencil_flags;
