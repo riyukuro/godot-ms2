@@ -1125,6 +1125,9 @@ const SceneShaderRaytracing::PipelineBundle &SceneShaderRaytracing::ensure_pipel
 	if (it != pipeline_bundles.end() && it->value.initial_pipeline_built) {
 		return it->value;
 	}
+	if (pipeline_unavailable) {
+		return EMPTY_BUNDLE;
+	}
 
 	if (!_ensure_variant_compile_context(p_rt_flags)) {
 		WARN_PRINT(vformat("RT: Failed to build base compile context for variant 0x%x.", p_rt_flags));
@@ -1177,7 +1180,8 @@ bool SceneShaderRaytracing::_build_initial_bundle(uint32_t p_rt_flags, PipelineB
 			{ hit_groups.ptr(), (uint64_t)hit_groups.size() },
 			RT_MAX_RECURSION_DEPTH);
 	if (new_pipeline.is_null()) {
-		WARN_PRINT(vformat("RT: initial raytracing_pipeline_create failed for variant 0x%x.", p_rt_flags));
+		pipeline_unavailable = true;
+		ERR_PRINT(vformat("RT: initial raytracing_pipeline_create failed for variant 0x%x; path tracing is off for this session, views rasterize.", p_rt_flags));
 		return false;
 	}
 	RD::get_singleton()->set_resource_name(new_pipeline, String("RT Pipeline initial [flags=") + itos(p_rt_flags) + "]");

@@ -299,10 +299,12 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 
 	RD::get_singleton()->draw_command_end_label();
 
-	if (rt_state && raytracing->is_frame_incomplete()) {
+	if ((rt_state && raytracing->is_frame_incomplete()) || raytracing->shader->is_pipeline_unavailable()) {
 		// Most of the view still waits on its hit groups (first use on a cold pipeline cache): tracing it would draw an
 		// empty or sky-only frame. Rasterize this frame instead; the compile carries on and tracing resumes once ready.
 		// The cull skipped positional shadows for the path tracer, so this frame has directional shadows only.
+		// Same when the driver could not build the ray tracing pipeline at all (pathtracing_is_used is false from the
+		// next frame on).
 		RenderForwardClustered::_render_scene(p_render_data, p_default_bg_color);
 		return;
 	}
@@ -674,7 +676,8 @@ BitField<RSE::RenderingNotReadyReason> RenderForwardClusteredPT::get_not_ready_r
 bool RenderForwardClusteredPT::pathtracing_is_used(RID p_env, RID p_viewport) const {
 	return p_env.is_valid() && environment_get_pathtracing_enabled(p_env) &&
 			(p_viewport.is_null() || RSG::viewport->viewport_get_use_pathtracing(p_viewport)) &&
-			RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_PIPELINE);
+			RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_PIPELINE) &&
+			!(raytracing && raytracing->shader && raytracing->shader->is_pipeline_unavailable());
 }
 
 bool RenderForwardClusteredPT::_setup_rt() {

@@ -539,6 +539,9 @@ public:
 	const PipelineBundle &ensure_pipeline_bundle(uint32_t p_rt_flags);
 	// Called for the variant a view traces with: dirty bundles rebuild most recently used first, unused ones never.
 	void mark_pipeline_bundle_used(uint32_t p_rt_flags);
+	// The driver failed to create a ray tracing pipeline (it lists the extension but cannot build one, e.g. a software
+	// device): path tracing stays off for the session and views rasterize.
+	bool is_pipeline_unavailable() const { return pipeline_unavailable; }
 
 	RID get_raytracing_pipeline(uint32_t p_rt_flags) { return ensure_pipeline_bundle(p_rt_flags).pipeline; }
 	RID get_hit_sbt(uint32_t p_rt_flags) { return ensure_pipeline_bundle(p_rt_flags).hit_sbt; }
@@ -548,6 +551,8 @@ public:
 	RID get_pipeline_shader_rd(uint32_t p_rt_flags) { return ensure_pipeline_bundle(p_rt_flags).base_shader; }
 
 private:
+	bool pipeline_unavailable = false;
+
 	// Source-hash slot management.
 	uint32_t _register_slot(uint32_t p_shader_id, RID p_material, bool p_is_procedural);
 	bool _preprocess_shader(RID p_material, bool p_is_procedural, CustomShaderEntry &r_entry);
