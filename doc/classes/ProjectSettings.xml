@@ -3340,6 +3340,10 @@
 			One in this many BLAS updates of dynamic geometry is a full rebuild instead of a refit, restoring the BVH quality that refits slowly lose as particles spread. Geometry updated every frame rebuilds every this many frames; each item has its own phase, so rebuilds spread evenly over frames.
 			Per shader, [code]render_mode rt_blas_refit[/code] only refits (foliage swaying in the wind) and [code]rt_blas_rebuild[/code] only rebuilds (spreading particles); [member GeometryInstance3D.rt_blas_update] overrides it per instance.
 		</member>
+		<member name="rendering/pathtracing/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], mesh, multimesh and particle buffers are created as ray tracing build inputs with device addresses, which [member Environment.pathtracing_enabled] needs. If [code]false[/code], those buffers keep their usual flags and environments that enable path tracing are drawn with the rasterizer.
+			[b]Note:[/b] Read when the first buffer is created; changing it requires a restart.
+		</member>
 		<member name="rendering/pathtracing/max_decals" type="int" setter="" getter="" default="1024">
 			Maximum number of [Decal]s the path tracer considers per frame, from [code]0[/code] to [code]65536[/code]. Decals around the camera, including those behind it, are gathered and the ones covering the largest solid angle are kept, preferring decals in front of the camera. Up to 4 decals are blended at any point; past that the bottom-most are dropped. Set to [code]0[/code] to compile decals out of the path tracing pipeline entirely. Changing between [code]0[/code] and a non-zero value switches pipelines, which may compile shaders.
 		</member>

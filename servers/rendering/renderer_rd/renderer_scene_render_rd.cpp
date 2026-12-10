@@ -101,7 +101,20 @@ void RendererSceneRenderRD::environment_set_volumetric_fog_sampling(RSE::Environ
 		return;
 	}
 	volumetric_fog_sampling = p_sampling;
+	if (p_sampling == RSE::ENV_VOLUMETRIC_FOG_SAMPLING_FAST_NOISE && volumetric_fog_noise_texture.is_null()) {
+		// Made on first use, so a project that never picks FAST Noise holds no copy; the sets binding it rebuild.
+		_create_volumetric_fog_noise_texture();
+		sky.volumetric_fog_noise_changed();
+		base_uniforms_changed();
+	}
 	_update_shader_quality_settings(); // Forward+ bakes the mode into a specialization constant.
+}
+
+RID RendererSceneRenderRD::volumetric_fog_noise_get_texture() const {
+	if (volumetric_fog_noise_texture.is_valid()) {
+		return volumetric_fog_noise_texture;
+	}
+	return RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
 }
 
 void RendererSceneRenderRD::environment_set_sdfgi_ray_count(RSE::EnvironmentSDFGIRayCount p_ray_count) {
@@ -1949,8 +1962,6 @@ void RendererSceneRenderRD::init() {
 		ShaderIncludeDB::register_built_in_include_file("godot/light_data_inc.glsl", light_data_inc_shader_glsl);
 		ShaderIncludeDB::register_built_in_include_file("godot/scene_data_inc.glsl", scene_data_inc_shader_glsl);
 	}
-
-	_create_volumetric_fog_noise_texture(); // The sky binds it in init().
 
 	/* SKY SHADER */
 

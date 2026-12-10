@@ -346,10 +346,9 @@ public:
 	_FORCE_INLINE_ RSE::EnvironmentVolumetricFogSampling volumetric_fog_sampling_get() const {
 		return volumetric_fog_sampling;
 	}
-	/// FAST noise layers (RG8 2D array) read by RSE::ENV_VOLUMETRIC_FOG_SAMPLING_FAST_NOISE.
-	_FORCE_INLINE_ RID volumetric_fog_noise_get_texture() const {
-		return volumetric_fog_noise_texture;
-	}
+	/// FAST noise layers (RG8 2D array) read by RSE::ENV_VOLUMETRIC_FOG_SAMPLING_FAST_NOISE. Made when that mode is first
+	/// selected; a black placeholder before, which no other mode reads.
+	RID volumetric_fog_noise_get_texture() const;
 	int get_roughness_layers() const;
 	bool is_using_radiance_octmap_array() const;
 

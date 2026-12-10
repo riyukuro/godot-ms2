@@ -674,9 +674,16 @@ BitField<RSE::RenderingNotReadyReason> RenderForwardClusteredPT::get_not_ready_r
 }
 
 bool RenderForwardClusteredPT::pathtracing_is_used(RID p_env, RID p_viewport) const {
-	return p_env.is_valid() && environment_get_pathtracing_enabled(p_env) &&
-			(p_viewport.is_null() || RSG::viewport->viewport_get_use_pathtracing(p_viewport)) &&
-			RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_PIPELINE) &&
+	if (!(p_env.is_valid() && environment_get_pathtracing_enabled(p_env) &&
+				(p_viewport.is_null() || RSG::viewport->viewport_get_use_pathtracing(p_viewport)))) {
+		return false;
+	}
+	// Mesh buffers only carry the ray tracing build inputs when the project enables the path tracer.
+	if (!RendererRD::MeshStorage::rt_build_inputs_enabled()) {
+		WARN_PRINT_ONCE("Path tracing needs the rendering/pathtracing/enabled project setting (and a device with ray tracing); drawing with the rasterizer.");
+		return false;
+	}
+	return RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_PIPELINE) &&
 			!(raytracing && raytracing->shader && raytracing->shader->is_pipeline_unavailable());
 }
 

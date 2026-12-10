@@ -32,6 +32,7 @@
 
 #include "servers/rendering/renderer_rd/effects/sort_effects.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -1413,7 +1414,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 
 			// Ray tracing reads per-instance custom data through the buffer device address.
 			BitField<RD::BufferCreationBits> instance_flags = 0;
-			if (RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_PIPELINE) || RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY)) {
+			if (RendererRD::MeshStorage::rt_build_inputs_enabled()) {
 				instance_flags.set_flag(RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT);
 			}
 			particles->particle_instance_buffer = RD::get_singleton()->storage_buffer_create(particle_instance_buffer_size, data, 0, instance_flags);

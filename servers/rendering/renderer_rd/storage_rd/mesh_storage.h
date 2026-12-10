@@ -363,6 +363,11 @@ private:
 public:
 	static MeshStorage *get_singleton();
 
+	// True when mesh, multimesh and particle buffers carry the ray tracing build input and device address flags:
+	// the project enables the path tracer (rendering/pathtracing/enabled, read at the first buffer) and the device
+	// can trace rays.
+	static bool rt_build_inputs_enabled();
+
 	MeshStorage();
 	virtual ~MeshStorage();
 

@@ -318,6 +318,8 @@ public:
 	mutable RID_Owner<Sky, true> sky_owner;
 	int roughness_layers;
 
+	void _create_scene_uniform_set();
+
 	RendererRD::MaterialStorage::ShaderData *_create_sky_shader_func();
 	static RendererRD::MaterialStorage::ShaderData *_create_sky_shader_funcs();
 
@@ -326,6 +328,7 @@ public:
 
 	SkyRD();
 	void init();
+	void volumetric_fog_noise_changed();
 	void set_texture_format(RD::DataFormat p_texture_format);
 	~SkyRD();
 
