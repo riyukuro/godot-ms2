@@ -67,6 +67,7 @@ private:
 	HashMap<StringName, HashMap<int, Ref<Texture>>> default_textures;
 
 	void _check_shader_rid() const;
+	static bool _pathtracing_enabled();
 	void _dependency_changed();
 	void _recompile();
 	virtual void _update_shader() const; //used for visual shader

@@ -2266,6 +2266,13 @@ void MaterialStorage::shader_free(RID p_rid) {
 	shader_owner.free(p_rid);
 }
 
+// Shader RT code and hashes are only read by the path tracer, which needs rendering/pathtracing/enabled
+// (a restart setting, read once). Without it shader loads skip the hashing.
+static bool _rt_shader_state_enabled() {
+	static const bool enabled = bool(GLOBAL_GET("rendering/pathtracing/enabled"));
+	return enabled;
+}
+
 void MaterialStorage::Shader::update_rt_hashes() {
 	const String &source = code_rt.is_empty() ? code : code_rt;
 	if (source.is_empty()) {
@@ -2287,7 +2294,9 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	MutexLock lock(*shader->mutex);
 
 	shader->code = p_code;
-	shader->update_rt_hashes();
+	if (_rt_shader_state_enabled()) {
+		shader->update_rt_hashes();
+	}
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
 
 	ShaderType new_type;

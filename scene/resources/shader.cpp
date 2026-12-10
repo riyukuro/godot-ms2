@@ -32,6 +32,7 @@
 #include "shader.compat.inc"
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/scene_tree.h"
@@ -45,6 +46,13 @@
 #include "editor/doc/editor_help.h"
 #endif
 
+// The `RT` preprocess pass and the RT code copy are only read by the path tracer, which needs
+// rendering/pathtracing/enabled (a restart setting, read once).
+bool Shader::_pathtracing_enabled() {
+	static const bool enabled = ProjectSettings::get_singleton() && bool(ProjectSettings::get_singleton()->get_setting("rendering/pathtracing/enabled", false));
+	return enabled;
+}
+
 Shader::Mode Shader::get_mode() const {
 	return mode;
 }
@@ -53,7 +61,9 @@ void Shader::_check_shader_rid() const {
 	MutexLock lock(shader_rid_mutex);
 	if (shader_rid.is_null() && !preprocessed_code.is_empty()) {
 		shader_rid = RenderingServer::get_singleton()->shader_create_from_code(preprocessed_code, get_path());
-		RenderingServer::get_singleton()->shader_set_code_rt(shader_rid, preprocessed_code_rt);
+		if (_pathtracing_enabled()) {
+			RenderingServer::get_singleton()->shader_set_code_rt(shader_rid, preprocessed_code_rt);
+		}
 		preprocessed_code = String();
 		preprocessed_code_rt = String();
 	}
@@ -109,9 +119,14 @@ void Shader::set_code(const String &p_code) {
 
 		// Second pass with `RT` defined for ray-tracing consumers. Raster
 		// pass above is authoritative for include-dependency tracking.
-		ShaderPreprocessor preprocessor_rt;
-		preprocessor_rt.add_define("RT", "1");
-		preprocessor_rt.preprocess(p_code, path, preprocessed_code_rt);
+		// Only the path tracer reads it, so it runs only when the project enables it.
+		if (_pathtracing_enabled()) {
+			ShaderPreprocessor preprocessor_rt;
+			preprocessor_rt.add_define("RT", "1");
+			preprocessor_rt.preprocess(p_code, path, preprocessed_code_rt);
+		} else {
+			preprocessed_code_rt = String();
+		}
 	}
 
 	// Try to get the shader type from the final, fully preprocessed shader code.
@@ -137,7 +152,9 @@ void Shader::set_code(const String &p_code) {
 
 	if (shader_rid.is_valid()) {
 		RenderingServer::get_singleton()->shader_set_code(shader_rid, preprocessed_code);
-		RenderingServer::get_singleton()->shader_set_code_rt(shader_rid, preprocessed_code_rt);
+		if (_pathtracing_enabled()) {
+			RenderingServer::get_singleton()->shader_set_code_rt(shader_rid, preprocessed_code_rt);
+		}
 		preprocessed_code = String();
 		preprocessed_code_rt = String();
 	}
