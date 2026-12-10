@@ -225,6 +225,7 @@ protected:
 		PipelineCacheRD pipeline;
 	} oit_resolve;
 
+	void _ensure_oit_resolve();
 	void _composite_oit(Ref<RenderBufferDataForwardClustered> p_rb_data);
 
 	enum PassMode {
