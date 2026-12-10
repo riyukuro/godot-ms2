@@ -617,6 +617,8 @@ bool SceneShaderRaytracing::_preprocess_shader(RID p_material, bool p_is_procedu
 	bool uses_instance_custom = false;
 	actions.usage_flag_pointers["INSTANCE_CUSTOM"] = &uses_instance_custom;
 	actions.function_renames["fwidth"] = "rt_fwidth";
+	// textureQueryLod is fragment-only GLSL; hit shaders answer it from a ray cone.
+	actions.function_renames["textureQueryLod"] = "rt_textureQueryLod";
 	int blend_modei = RendererRD::MaterialStorage::ShaderData::BLEND_MODE_MIX;
 	actions.render_mode_values["blend_add"] = Pair<int *, int>(&blend_modei, RendererRD::MaterialStorage::ShaderData::BLEND_MODE_ADD);
 	actions.render_mode_values["blend_mix"] = Pair<int *, int>(&blend_modei, RendererRD::MaterialStorage::ShaderData::BLEND_MODE_MIX);
@@ -1316,6 +1318,10 @@ SceneShaderRaytracing::PipelineBuildTask *SceneShaderRaytracing::_make_pipeline_
 		// in raytracing_custom_fragment_inc.glsl only when the material reads it.
 		if (entry.vertex_code.contains("custom0_attrib") || entry.fragment_code.contains("custom0_attrib")) {
 			tex_defines += "#define CUSTOM0_USED\n";
+		}
+		// The ray cone LOD costs three vertex fetches per hit, so only materials that query it pay for it.
+		if (entry.fragment_code.contains("rt_textureQueryLod")) {
+			tex_defines += "#define RT_USES_TEXTURE_QUERY_LOD\n";
 		}
 
 		String vertex_function;

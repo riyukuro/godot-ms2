@@ -120,6 +120,22 @@ vec4 rt_fwidth(vec4 value) {
 	return vec4(RT_FWIDTH_EPSILON);
 }
 
+// textureQueryLod needs derivatives, which hit shaders lack. rt_texture_lod_base is the
+// ray cone LOD of the hit for a texture of one texel per UV unit, set per hit by
+// raytracing_custom_fragment_inc.glsl; the queried texture adds log2 of its size.
+// Like the raster query, .x is the clamped mip level and .y the unclamped LOD. The cone
+// follows UV, so coordinates scaled from UV are off by log2 of that scale.
+float rt_texture_lod_base = 0.0;
+
+vec2 rt_texture_query_lod(ivec2 p_size, int p_levels) {
+	float lod = rt_texture_lod_base + 0.5 * log2(max(float(p_size.x) * float(p_size.y), 1.0));
+	return vec2(clamp(lod, 0.0, float(max(p_levels - 1, 0))), lod);
+}
+
+// A macro, not a function: a combined sampler constructor can't be passed as a function argument.
+// Works for every 2D, 2D array and 3D sampler type; the coordinates are not needed.
+#define rt_textureQueryLod(m_sampler, m_coords) rt_texture_query_lod(textureSize(m_sampler, 0).xy, textureQueryLevels(m_sampler))
+
 /* RT_CUSTOM_TEXTURE_DEFINES */
 /* RT_CUSTOM_FRAGMENT_GLOBALS */
 

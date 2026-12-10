@@ -48,6 +48,41 @@ inv_projection_matrix = scene_data_block.data.inv_projection_matrix;
 read_viewport_size = scene_data_block.data.viewport_size;
 global_time = scene_data_block.data.time;
 
+#ifdef RT_USES_TEXTURE_QUERY_LOD
+// Ray cone texture LOD (Akenine-Moller et al., "Improved Shader and Texture Level of Detail
+// Using Ray Cones", JCGT 2021): UV/world area ratio of the triangle, cone width at the hit
+// and the incidence angle. The cone spreads one launch pixel; bounce rays measure it from
+// their own origin, which errs toward sharper mips.
+if ((rt_geom.flags & FLAG_PROCEDURAL) == 0u && rt_geom.vertex_address != 0ul &&
+		rt_geom.uv_byte_offset != OFFSET_NONE && rt_geom.attribute_address != 0ul) {
+	uint rt_lod_i0, rt_lod_i1, rt_lod_i2;
+	get_triangle_indices(rt_geom, rt_lod_i0, rt_lod_i1, rt_lod_i2);
+	vec3 rt_lod_p0 = gl_ObjectToWorldEXT * vec4(rt_fetch_object_position(rt_geom, rt_lod_i0), 1.0);
+	vec3 rt_lod_p1 = gl_ObjectToWorldEXT * vec4(rt_fetch_object_position(rt_geom, rt_lod_i1), 1.0);
+	vec3 rt_lod_p2 = gl_ObjectToWorldEXT * vec4(rt_fetch_object_position(rt_geom, rt_lod_i2), 1.0);
+	vec2 rt_lod_t0 = fetch_uv_vertex(rt_geom, rt_geom.uv_byte_offset, rt_geom.uv_scale_packed, rt_lod_i0);
+	vec2 rt_lod_t1 = fetch_uv_vertex(rt_geom, rt_geom.uv_byte_offset, rt_geom.uv_scale_packed, rt_lod_i1);
+	vec2 rt_lod_t2 = fetch_uv_vertex(rt_geom, rt_geom.uv_byte_offset, rt_geom.uv_scale_packed, rt_lod_i2);
+	float rt_lod_world_area = length(cross(rt_lod_p1 - rt_lod_p0, rt_lod_p2 - rt_lod_p0));
+	vec2 rt_lod_e1 = rt_lod_t1 - rt_lod_t0;
+	vec2 rt_lod_e2 = rt_lod_t2 - rt_lod_t0;
+	float rt_lod_uv_area = abs(rt_lod_e1.x * rt_lod_e2.y - rt_lod_e2.x * rt_lod_e1.y);
+	// One pixel's angle (perspective) or width (orthogonal); both are 2 / (P[1][1] * height).
+	float rt_lod_pixel = 2.0 / (abs(projection_matrix[1][1]) * float(gl_LaunchSizeEXT.y));
+	// Perspective: a launch pixel off the view axis by theta spans cos^2(theta) of the centre pixel's angle, as the
+	// raster derivatives do (a camera facing plane then gets the same LOD across the screen). Taken from this launch
+	// pixel's primary ray, so bounce rays get it too and err further toward sharper mips.
+	vec2 rt_lod_ndc = (vec2(gl_LaunchIDEXT.xy) + 0.5) / vec2(gl_LaunchSizeEXT.xy) * 2.0 - 1.0;
+	vec4 rt_lod_view = inv_projection_matrix * vec4(rt_lod_ndc, 0.0, 1.0);
+	float rt_lod_axis_cos = abs(normalize(rt_lod_view.xyz / rt_lod_view.w).z);
+	float rt_lod_width = projection_matrix[3][3] != 0.0 ? rt_lod_pixel : rt_lod_pixel * rt_lod_axis_cos * rt_lod_axis_cos * gl_HitTEXT;
+	float rt_lod_cos = max(abs(dot(rt_normal, gl_WorldRayDirectionEXT)), 1e-3);
+	if (rt_lod_world_area > 0.0 && rt_lod_uv_area > 0.0 && rt_lod_width > 0.0) {
+		rt_texture_lod_base = 0.5 * log2(rt_lod_uv_area / rt_lod_world_area) + log2(rt_lod_width / rt_lod_cos);
+	}
+}
+#endif
+
 mat4 rt_world_to_object = mat4(gl_WorldToObjectEXT);
 
 vertex = (rt_world_to_object * vec4(rt_hit_pos, 1.0)).xyz;

@@ -106,6 +106,23 @@ vec3 rt_side_checked_normal(in GeometryData geom, vec3 p_normal, bool p_front_fa
 }
 
 // ============================================================================
+// POSITION FETCHING
+// ============================================================================
+// Object-space vertex position. Compressed meshes store unorm16 xyz over the mesh AABB.
+vec3 rt_fetch_object_position(in GeometryData geom, uint index) {
+	if ((geom.flags & FLAG_COMPRESSED) != 0u) {
+		Uint32Buffer vb = Uint32Buffer(geom.vertex_address);
+		uint w0 = vb.v[index * 2u];
+		uint w1 = vb.v[index * 2u + 1u];
+		vec3 q = vec3(float(w0 & 0xFFFFu), float(w0 >> 16), float(w1 & 0xFFFFu)) / 65535.0;
+		return q * vec3(geom.aabb_size_x, geom.aabb_size_y, geom.aabb_size_z) + vec3(geom.aabb_pos_x, geom.aabb_pos_y, geom.aabb_pos_z);
+	}
+	FloatBuffer vb = FloatBuffer(geom.vertex_address);
+	uint base = index * (geom.position_stride >> 2);
+	return vec3(vb.v[base], vb.v[base + 1u], vb.v[base + 2u]);
+}
+
+// ============================================================================
 // UV FETCHING
 // ============================================================================
 vec2 fetch_uv_vertex(in GeometryData geom, uint byte_offset, uint scale_packed, uint index) {
