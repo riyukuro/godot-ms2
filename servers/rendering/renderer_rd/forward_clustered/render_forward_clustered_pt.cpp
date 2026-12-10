@@ -304,6 +304,9 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 		// The cull skipped positional shadows for the path tracer, so this frame has directional shadows only.
 		// Same when the driver could not build the ray tracing pipeline at all (pathtracing_is_used is false from the
 		// next frame on).
+		if (rb_data.is_valid()) {
+			rb->set_depth_reconstruct_requested(false);
+		}
 		RenderForwardClustered::_render_scene(p_render_data, p_default_bg_color);
 		return;
 	}

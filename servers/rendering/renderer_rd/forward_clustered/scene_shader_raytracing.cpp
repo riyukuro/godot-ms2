@@ -1152,6 +1152,8 @@ const SceneShaderRaytracing::PipelineBundle &SceneShaderRaytracing::ensure_pipel
 
 bool SceneShaderRaytracing::_build_initial_bundle(uint32_t p_rt_flags, PipelineBundle &r_bundle) {
 	if (!r_bundle.base_shader.is_valid()) {
+		pipeline_unavailable = true;
+		ERR_PRINT(vformat("RT: no base shader for variant 0x%x; path tracing is off for this session, views rasterize.", p_rt_flags));
 		return false;
 	}
 
@@ -1192,6 +1194,8 @@ bool SceneShaderRaytracing::_build_initial_bundle(uint32_t p_rt_flags, PipelineB
 	RID new_sbt = RD::get_singleton()->hit_sbt_create(new_pipeline, sbt_size);
 	if (new_sbt.is_null()) {
 		RD::get_singleton()->free_rid(new_pipeline);
+		pipeline_unavailable = true;
+		ERR_PRINT(vformat("RT: hit shader binding table creation failed for variant 0x%x; path tracing is off for this session, views rasterize.", p_rt_flags));
 		return false;
 	}
 	RD::get_singleton()->set_resource_name(new_sbt, String("RT Hit SBT initial [flags=") + itos(p_rt_flags) + "]");
@@ -1200,6 +1204,8 @@ bool SceneShaderRaytracing::_build_initial_bundle(uint32_t p_rt_flags, PipelineB
 	if (!sbt_range) {
 		RD::get_singleton()->free_rid(new_sbt);
 		RD::get_singleton()->free_rid(new_pipeline);
+		pipeline_unavailable = true;
+		ERR_PRINT(vformat("RT: hit shader binding table range allocation failed for variant 0x%x; path tracing is off for this session, views rasterize.", p_rt_flags));
 		return false;
 	}
 
