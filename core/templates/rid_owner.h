@@ -321,13 +321,19 @@ public:
 		uint32_t idx_element = idx % elements_in_chunk;
 
 		uint32_t validator = uint32_t(id >> 32);
-		uint32_t slot_validator = chunks[idx_chunk][idx_element].validator;
+		const uint32_t *slot_validator_ptr = &chunks[idx_chunk][idx_element].validator;
+		if constexpr (THREAD_SAFE) {
+#ifdef TSAN_ENABLED
+			__tsan_acquire(const_cast<uint32_t *>(slot_validator_ptr)); // We know not a race in practice.
+#endif
+		}
+		uint32_t slot_validator = *slot_validator_ptr;
 
 		bool owned = slot_validator != 0xFFFFFFFF && !(validator & 0x80000000) && (slot_validator & 0x7FFFFFFF) == validator;
 
 		if constexpr (THREAD_SAFE) {
 #ifdef TSAN_ENABLED
-			__tsan_release(const_cast<uint32_t *>(&c.validator));
+			__tsan_release(const_cast<uint32_t *>(slot_validator_ptr));
 #endif
 		}
 
