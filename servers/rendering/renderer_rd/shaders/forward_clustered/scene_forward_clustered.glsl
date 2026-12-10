@@ -1223,7 +1223,7 @@ vec3 encode24(vec3 v) {
 #endif // MODE_RENDER_NORMAL_ROUGHNESS
 
 void fragment_shader(in SceneData scene_data) {
-	uint instance_index = instance_index_interp;
+	uint instance_index = sc_multimesh() ? draw_call.instance_index : instance_index_interp;
 
 #ifdef MATERIAL_TABLE_USED
 	material_row = uint(instances.data[instance_index].compressed_aabb_position_pad.w);
