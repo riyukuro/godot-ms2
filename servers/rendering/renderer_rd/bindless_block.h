@@ -34,11 +34,28 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device.h"
 
+// The path tracer's bindless texture tables. One per texture type, each with its own index space and index 0 a white
+// default of that type. In the ray tracing set: binding 0 texture2DArray[MAX_2D_ARRAY_TEXTURES], binding 1
+// texture3D[MAX_3D_TEXTURES] (fixed size, unused slots hold the default) and binding 2 texture2D[] (variable count,
+// which Vulkan allows only on the highest binding).
 class BindlessBlock {
 public:
 	constexpr static uint32_t MAX_BINDLESS_TEXTURES = 128000;
+	constexpr static uint32_t MAX_2D_ARRAY_TEXTURES = 256;
+	constexpr static uint32_t MAX_3D_TEXTURES = 64;
 
-	uint32_t add_texture(RID p_texture);
+	enum Table {
+		TABLE_2D,
+		TABLE_2D_ARRAY,
+		TABLE_3D,
+		TABLE_MAX,
+	};
+
+	constexpr static uint32_t BINDING_2D_ARRAY = 0;
+	constexpr static uint32_t BINDING_3D = 1;
+	constexpr static uint32_t BINDING_2D = 2;
+
+	uint32_t add_texture(RID p_texture, Table p_table = TABLE_2D);
 
 	void initialize(RenderingDevice *p_rd);
 
@@ -47,12 +64,12 @@ public:
 	void finalize(RID p_shader, uint32_t p_set_index);
 
 	// For consumers whose set layout differs from the finalized one (e.g. other shader stages).
-	// Recreate when get_version() changes.
-	RID create_uniform_set(RID p_shader, uint32_t p_set_index) const;
+	// Recreate when get_version() changes. p_2d_only: the set holds only the texture2D table, at binding 0.
+	RID create_uniform_set(RID p_shader, uint32_t p_set_index, bool p_2d_only = false) const;
 	uint64_t get_version() const { return version; }
 
 	RID get_uniform_set() const { return uniform_set; }
-	uint32_t get_texture_count() const { return textures.size(); }
+	uint32_t get_texture_count(Table p_table = TABLE_2D) const { return tables[p_table].textures.size(); }
 	bool is_initialized() const { return rd != nullptr; }
 	bool is_finalized() const { return uniform_set.is_valid(); }
 
@@ -60,13 +77,21 @@ public:
 	~BindlessBlock();
 
 private:
+	struct TextureTable {
+		LocalVector<RID> textures;
+		HashMap<RID, uint32_t> texture_to_index;
+		LocalVector<uint32_t> free_indices;
+		uint32_t free_indices_count = 0; // logical top to avoid resize of free_indices array
+		uint32_t max_textures = 0;
+		RID default_texture;
+	};
+
 	RenderingDevice *rd = nullptr;
-	LocalVector<RID> textures;
-	HashMap<RID, uint32_t> texture_to_index;
-	LocalVector<uint32_t> free_indices;
-	uint32_t free_indices_count = 0; // logical top to avoid resize of free_indices array
-	RID default_texture;
+	TextureTable tables[TABLE_MAX];
 	RID uniform_set;
 	bool needs_refinalize = false;
 	uint64_t version = 0;
+
+	void _scrub(TextureTable &r_table);
+	void _append_table(Vector<RD::Uniform> &r_uniforms, Table p_table, uint32_t p_binding) const;
 };

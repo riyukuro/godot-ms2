@@ -427,6 +427,17 @@ struct SceneShaderRaytracing::PipelineBuildTask {
 	WorkerThreadPool::TaskID worker_id = WorkerThreadPool::INVALID_TASK_ID;
 };
 
+BindlessBlock::Table SceneShaderRaytracing::texture_table(ShaderLanguage::DataType p_type) {
+	switch (p_type) {
+		case ShaderLanguage::TYPE_SAMPLER2DARRAY:
+			return BindlessBlock::TABLE_2D_ARRAY;
+		case ShaderLanguage::TYPE_SAMPLER3D:
+			return BindlessBlock::TABLE_3D;
+		default:
+			return BindlessBlock::TABLE_2D;
+	}
+}
+
 void SceneShaderRaytracing::_strip_texture_globals(String &r_globals, const String &p_tex_name) {
 	const String decl_marker = " m_" + p_tex_name + ";";
 	int pos = r_globals.find(decl_marker);
@@ -487,9 +498,11 @@ void SceneShaderRaytracing::_finalize_uniforms_with_textures(
 		tui.use_color = tex.use_color;
 		tui.is_global = tex.global;
 		tui.buffer_offset = offset;
+		tui.type = tex.type;
 		r_entry.texture_uniforms.push_back(tui);
 
-		if (tex.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALPHA) {
+		// The alpha test samples the texture2D table; a hint_alpha array or 3D texture is not mirrored there.
+		if (tex.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALPHA && texture_table(tex.type) == BindlessBlock::TABLE_2D) {
 			if (r_entry.alpha_texture_buffer_offset != UINT32_MAX) {
 				WARN_PRINT(vformat("Custom RT shader has multiple hint_alpha textures; '%s' will be ignored. Only one hint_alpha texture is supported for ray query alpha testing.", tex.name));
 			} else {
@@ -1288,7 +1301,9 @@ SceneShaderRaytracing::PipelineBuildTask *SceneShaderRaytracing::_make_pipeline_
 		String tex_defines;
 		for (int ti = 0; ti < entry.texture_uniforms.size(); ti++) {
 			const TextureUniformInfo &tui = entry.texture_uniforms[ti];
-			tex_defines += "#define m_" + tui.name + " bindless_textures[nonuniformEXT(material.m_" + tui.name + ")]\n";
+			const BindlessBlock::Table table = texture_table(tui.type);
+			const char *array = table == BindlessBlock::TABLE_2D_ARRAY ? "bindless_textures_2d_array" : (table == BindlessBlock::TABLE_3D ? "bindless_textures_3d" : "bindless_textures");
+			tex_defines += "#define m_" + tui.name + " " + array + "[nonuniformEXT(material.m_" + tui.name + ")]\n";
 		}
 		String uniform_members = entry.uniform_members.is_empty() ? String("float _rt_pad;") : entry.uniform_members;
 		if (entry.uses_scene_depth) {

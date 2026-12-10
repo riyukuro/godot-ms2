@@ -3417,13 +3417,15 @@ RTMaterialData *RenderRaytracing::process_material(RID p_material_rid, uint16_t 
 			for (int ti = 0; ti < cse->texture_uniforms.size(); ti++) {
 				const SceneShaderRaytracing::TextureUniformInfo &tui = cse->texture_uniforms[ti];
 				uint32_t bindless_idx = 0;
+				// Index 0 of each table is its white default; arrays and 3D textures have their own tables.
+				const BindlessBlock::Table table = SceneShaderRaytracing::texture_table(tui.type);
 
 				if (tui.is_global) {
 					RID tex_rid = material_storage->global_shader_uniform_get_texture(tui.name);
 					if (tex_rid.is_valid()) {
 						RID rd_tex = ts->texture_get_rd_texture(tex_rid, tui.use_color);
 						if (rd_tex.is_valid()) {
-							bindless_idx = bindless_block->add_texture(rd_tex);
+							bindless_idx = bindless_block->add_texture(rd_tex, table);
 						}
 					}
 				} else {
@@ -3433,7 +3435,7 @@ RTMaterialData *RenderRaytracing::process_material(RID p_material_rid, uint16_t 
 						if (tex_rid.is_valid()) {
 							RID rd_tex = ts->texture_get_rd_texture(tex_rid, tui.use_color);
 							if (rd_tex.is_valid()) {
-								bindless_idx = bindless_block->add_texture(rd_tex);
+								bindless_idx = bindless_block->add_texture(rd_tex, table);
 							}
 						}
 					}
@@ -3459,13 +3461,23 @@ RTMaterialData *RenderRaytracing::process_material(RID p_material_rid, uint16_t 
 							default_tex = ts->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 							break;
 					}
+					// Arrays and 3D textures take the defaults raster gives them (MaterialStorage::MaterialData::get_default_texture_id):
+					// black or transparent when hinted so, white otherwise.
+					using DT = RendererRD::TextureStorage::DefaultRDTexture;
+					if (table == BindlessBlock::TABLE_2D_ARRAY) {
+						const DT d = tui.hint == Hint::HINT_DEFAULT_BLACK ? DT::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : (tui.hint == Hint::HINT_DEFAULT_TRANSPARENT ? DT::DEFAULT_RD_TEXTURE_2D_ARRAY_TRANSPARENT : DT::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+						default_tex = ts->texture_rd_get_default(d);
+					} else if (table == BindlessBlock::TABLE_3D) {
+						const DT d = tui.hint == Hint::HINT_DEFAULT_BLACK ? DT::DEFAULT_RD_TEXTURE_3D_BLACK : (tui.hint == Hint::HINT_DEFAULT_TRANSPARENT ? DT::DEFAULT_RD_TEXTURE_3D_TRANSPARENT : DT::DEFAULT_RD_TEXTURE_3D_WHITE);
+						default_tex = ts->texture_rd_get_default(d);
+					}
 					if (default_tex.is_valid()) {
-						bindless_idx = bindless_block->add_texture(default_tex);
+						bindless_idx = bindless_block->add_texture(default_tex, table);
 					}
 				}
 
 				RT_VALIDATE(rt_validation().check_texture_slot(tui.name, tui.buffer_offset, cse->uniform_total_size, bindless_idx,
-						bindless_block ? bindless_block->get_texture_count() : 0));
+						bindless_block ? bindless_block->get_texture_count(table) : 0));
 				if (tui.buffer_offset + 4 <= cse->uniform_total_size) {
 					memcpy(ubo_data.ptrw() + tui.buffer_offset, &bindless_idx, 4);
 				}

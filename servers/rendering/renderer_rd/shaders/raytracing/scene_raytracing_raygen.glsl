@@ -647,7 +647,10 @@ void main() {
 layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
 layout(location = 0) rayPayloadInEXT PathPayload payload;
 
-layout(set = 1, binding = 0) uniform texture2D bindless_textures[];
+// BindlessBlock tables: sizes are BindlessBlock::MAX_2D_ARRAY_TEXTURES and MAX_3D_TEXTURES.
+layout(set = 1, binding = 0) uniform texture2DArray bindless_textures_2d_array[256];
+layout(set = 1, binding = 1) uniform texture3D bindless_textures_3d[64];
+layout(set = 1, binding = 2) uniform texture2D bindless_textures[];
 
 #include "raytracing_samplers_inc.glsl"
 
@@ -918,7 +921,10 @@ layout(set = 0, binding = 5, std430) readonly buffer MaterialBuffer {
 
 #include "raytracing_entry_material_inc.glsl"
 
-layout(set = 1, binding = 0) uniform texture2D bindless_textures[];
+// BindlessBlock tables: sizes are BindlessBlock::MAX_2D_ARRAY_TEXTURES and MAX_3D_TEXTURES.
+layout(set = 1, binding = 0) uniform texture2DArray bindless_textures_2d_array[256];
+layout(set = 1, binding = 1) uniform texture3D bindless_textures_3d[64];
+layout(set = 1, binding = 2) uniform texture2D bindless_textures[];
 
 #include "raytracing_samplers_inc.glsl"
 
@@ -1097,7 +1103,10 @@ layout(set = 0, binding = 5, std430) readonly buffer MaterialBuffer {
 
 #include "raytracing_entry_material_inc.glsl"
 
-layout(set = 1, binding = 0) uniform texture2D bindless_textures[];
+// BindlessBlock tables: sizes are BindlessBlock::MAX_2D_ARRAY_TEXTURES and MAX_3D_TEXTURES.
+layout(set = 1, binding = 0) uniform texture2DArray bindless_textures_2d_array[256];
+layout(set = 1, binding = 1) uniform texture3D bindless_textures_3d[64];
+layout(set = 1, binding = 2) uniform texture2D bindless_textures[];
 
 #include "raytracing_samplers_inc.glsl"
 

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/local_vector.h"
+#include "servers/rendering/renderer_rd/bindless_block.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_raytracing_capture.h"
 #include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h" // IWYU pragma: keep
@@ -439,7 +440,11 @@ public:
 		bool use_color = false;
 		bool is_global = false;
 		uint32_t buffer_offset = 0; // Stored as bindless index in UBO
+		ShaderLanguage::DataType type = ShaderLanguage::TYPE_SAMPLER2D; // Picks the bindless table (texture_table()).
 	};
+
+	// The BindlessBlock table and GLSL array a texture uniform of this type samples from.
+	static BindlessBlock::Table texture_table(ShaderLanguage::DataType p_type);
 
 	// Preprocessed custom HG GLSL (templates filled per compile). One entry per slot, all variants.
 	struct CustomShaderEntry {

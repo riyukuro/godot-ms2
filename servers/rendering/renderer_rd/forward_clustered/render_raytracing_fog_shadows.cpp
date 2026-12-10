@@ -88,7 +88,7 @@ RID RTFogShadows::_update_bindless_uniform_set(RenderRaytracing *p_raytracing) {
 	if (valid) {
 		RD::get_singleton()->free_rid(bindless_uniform_set);
 	}
-	bindless_uniform_set = bindless_block->create_uniform_set(_get_shader_rd(), 2);
+	bindless_uniform_set = bindless_block->create_uniform_set(_get_shader_rd(), 2, true);
 	bindless_version = bindless_block->get_version();
 	return bindless_uniform_set;
 }
