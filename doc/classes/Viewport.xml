@@ -693,7 +693,10 @@
 		<constant name="RENDER_INFO_RT_CAPTURE_ARENA_SIZE_KB" value="20" enum="RenderInfo">
 			Size, in kilobytes, of the vertex capture arena (ray tracing only).
 		</constant>
-		<constant name="RENDER_INFO_MAX" value="21" enum="RenderInfo">
+		<constant name="RENDER_INFO_RT_TRACED" value="21" enum="RenderInfo">
+			[code]1[/code] when the frame was path traced, [code]0[/code] when it was rasterized: path tracing off for the viewport, or a raster fallback while most of the view still waits on its ray tracing pipeline (first use on a cold pipeline cache) or when the driver can't build it. Only meaningful for [constant RENDER_INFO_TYPE_VISIBLE].
+		</constant>
+		<constant name="RENDER_INFO_MAX" value="22" enum="RenderInfo">
 			Represents the size of the [enum RenderInfo] enum.
 		</constant>
 		<constant name="RENDER_INFO_TYPE_VISIBLE" value="0" enum="RenderInfoType">
