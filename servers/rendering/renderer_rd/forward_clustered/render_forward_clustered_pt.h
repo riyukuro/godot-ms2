@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_raytracing.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_raytracing_fog_shadows.h"
+#include "servers/rendering/renderer_rd/effects/pt_denoiser.h"
 
 namespace RendererSceneRenderImplementation {
 
@@ -45,6 +46,8 @@ class RenderForwardClusteredPT : public RenderForwardClustered {
 
 	RenderRaytracing *raytracing = nullptr;
 	RTFogShadows *fog_shadows = nullptr;
+	// Only exists while the optional denoiser plugin is ready.
+	RendererRD::PtDenoiserEffect *pt_denoiser = nullptr;
 
 	RID rt_capture_framebuffer;
 	LocalVector<RTCaptureRequest> rt_capture_requests;
@@ -59,6 +62,7 @@ class RenderForwardClusteredPT : public RenderForwardClustered {
 	bool _preload_rt_capture_pipeline(const GeometryInstanceSurfaceDataCache *p_surface_cache, RTVertexCapture::Mode p_mode);
 	void _update_rt_capture_preloads();
 	void _age_out_motion_vectors(const RenderDataRD *p_render_data);
+	bool _pt_denoise(const RenderDataRD *p_render_data, RendererRD::PtDenoiserEffect::Mode p_mode, RID p_color, RID p_output, const Size2i &p_output_size, double p_time_step);
 	void _update_pt_volumetric_fog(RenderDataRD *p_render_data, RTViewportState *p_rt_state, uint32_t p_directional_light_count, uint32_t p_positional_light_count);
 
 protected:

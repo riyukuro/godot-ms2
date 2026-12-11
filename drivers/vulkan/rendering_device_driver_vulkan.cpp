@@ -36,6 +36,7 @@
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/pt_denoiser_plugin.h"
 
 #include <thirdparty/misc/smolv.h>
 
@@ -635,6 +636,17 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
+
+	pt_denoiser_extensions.clear();
+	if (PtDenoiserPlugin::claim_device(this)) {
+		// Optional here: when one is missing the device still comes up and only the plugin stays off.
+		PtDenoiserPlugin::get_device_extensions(context_driver->instance_get(), physical_device, (PtDenoiserGetInstanceProcAddr)vkGetInstanceProcAddr, pt_denoiser_extensions);
+		for (const CharString &name : pt_denoiser_extensions) {
+			if (!requested_device_extensions.has(name)) {
+				_register_requested_device_extension(name, false);
+			}
+		}
+	}
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -1992,6 +2004,31 @@ Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t 
 
 	err = _initialize_device(queue_create_info);
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Couldn't initialize Vulkan device. This may be caused by an incompatible or outdated graphics driver.");
+
+	if (PtDenoiserPlugin::claim_device(this)) {
+		String missing;
+		for (const CharString &name : pt_denoiser_extensions) {
+			if (!enabled_device_extension_names.has(name)) {
+				missing += (missing.is_empty() ? "" : ", ") + String::utf8(name.get_data());
+			}
+		}
+		const String data_dir = PtDenoiserPlugin::prepare_data_dir();
+		const String plugin_dir = PtDenoiserPlugin::get_plugin_folder();
+		const CharString data_dir_utf8 = data_dir.utf8();
+		const CharString plugin_dir_utf8 = plugin_dir.utf8();
+		PtDenoiserDeviceInfo info = {};
+		info.struct_size = sizeof(PtDenoiserDeviceInfo);
+		info.vulkan_api_version = VK_MAKE_API_VERSION(0, device_capabilities.version_major, device_capabilities.version_minor, 0);
+		info.instance = context_driver->instance_get();
+		info.physical_device = physical_device;
+		info.device = vk_device;
+		info.get_instance_proc_addr = (PtDenoiserGetInstanceProcAddr)vkGetInstanceProcAddr;
+		info.get_device_proc_addr = (PtDenoiserGetDeviceProcAddr)vkGetDeviceProcAddr;
+		info.features = buffer_device_address_support ? PT_DENOISER_FEATURE_BUFFER_DEVICE_ADDRESS : 0;
+		info.data_dir = data_dir_utf8.get_data();
+		info.plugin_dir = plugin_dir_utf8.get_data();
+		PtDenoiserPlugin::device_created(this, info, missing);
+	}
 
 	err = _initialize_allocator();
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Couldn't initialize Vulkan memory allocator. This may be caused by an incompatible or outdated graphics driver.");
@@ -8039,6 +8076,13 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	}
 
 	if (vk_device != VK_NULL_HANDLE) {
+		if (PtDenoiserPlugin::is_loaded()) {
+			// The plugin's own objects live on this device.
+			if (PtDenoiserPlugin::is_ready()) {
+				vkDeviceWaitIdle(vk_device);
+			}
+			PtDenoiserPlugin::device_destroying(this);
+		}
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}
 }

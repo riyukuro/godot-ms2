@@ -38,6 +38,7 @@
 #include "core/version.h"
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/pt_denoiser_plugin.h"
 
 #ifndef DEV_ENABLED
 #include "core/os/os.h"
@@ -395,6 +396,8 @@ RenderingContextDriverVulkan::~RenderingContextDriverVulkan() {
 	if (instance != VK_NULL_HANDLE) {
 		vkDestroyInstance(instance, get_allocation_callbacks(VK_OBJECT_TYPE_INSTANCE));
 	}
+
+	PtDenoiserPlugin::unload();
 }
 
 Error RenderingContextDriverVulkan::_initialize_vulkan_version() {
@@ -463,6 +466,16 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 	}
 	if (want_debug_utils) {
 		_register_requested_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, false);
+	}
+
+	{
+		LocalVector<CharString> plugin_extensions;
+		PtDenoiserPlugin::get_instance_extensions(plugin_extensions);
+		for (const CharString &name : plugin_extensions) {
+			if (!requested_instance_extensions.has(name)) {
+				_register_requested_instance_extension(name, false);
+			}
+		}
 	}
 
 	// Load instance extensions that are available.
@@ -932,6 +945,9 @@ Error RenderingContextDriverVulkan::initialize() {
 
 	err = _initialize_vulkan_version();
 	ERR_FAIL_COND_V(err != OK, err);
+
+	// An optional denoiser plugin can ask for instance and device extensions; it loads first so it can.
+	PtDenoiserPlugin::load();
 
 	err = _initialize_instance_extensions();
 	ERR_FAIL_COND_V(err != OK, err);

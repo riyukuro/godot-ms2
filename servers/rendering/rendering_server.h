@@ -1010,6 +1010,11 @@ public:
 	// Why the last drawn frame may differ from a fully converged one; empty when output is final.
 	virtual BitField<RSE::RenderingNotReadyReason> get_rendering_not_ready_reasons() = 0;
 
+	// Optional path tracing denoiser plugin: status, capabilities, name and why it is not used.
+	Dictionary get_pathtracing_denoiser_status() const;
+	// Drops the denoiser history of every view on its next frame (new field, loading screen).
+	void pathtracing_denoiser_reset();
+
 	virtual String get_video_adapter_name() const = 0;
 	virtual String get_video_adapter_vendor() const = 0;
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;

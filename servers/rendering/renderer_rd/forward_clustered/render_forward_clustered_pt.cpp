@@ -94,6 +94,7 @@
 #include "render_forward_clustered_pt.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/pt_denoiser_plugin.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -141,6 +142,10 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 		}
 		RenderForwardClustered::_render_scene(p_render_data, p_default_bg_color);
 		return;
+	}
+
+	if (pt_denoiser) {
+		pt_denoiser->begin_frame(p_render_data->scene_data->frame_number);
 	}
 
 	scene_state.used_uniform_buffer_count = 0;
@@ -255,6 +260,8 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 	// Set below and consumed by the sky block further down, which draws the real
 	// sky shader into the RT sky texture before the trace dispatch.
 	bool pt_sky_screen = false;
+	// The shader writes the Ray Reconstruction guides this frame.
+	bool dlss_rr_enabled = false;
 
 	const bool rt_available = rb_data.is_valid() && raytracing && raytracing->get_shader();
 	if (rt_available) {
@@ -264,7 +271,7 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 		const bool volumetric_fog_enabled = rt_environment.is_valid() && environment_get_volumetric_fog_enabled(rt_environment);
 		rt_flags = SceneShaderRaytracing::compute_rt_flags(rt_environment, fog_enabled, volumetric_fog_enabled);
 
-		const bool dlss_rr_enabled = (rt_flags & SceneShaderRaytracing::RT_FLAG_DLSS_RR_ENABLED) != 0;
+		dlss_rr_enabled = (rt_flags & SceneShaderRaytracing::RT_FLAG_DLSS_RR_ENABLED) != 0;
 		if (dlss_rr_enabled) {
 			raytracing->dlss_rr_ensure_buffers(rb.ptr());
 			using_depth_reconstruct = true;
@@ -474,6 +481,9 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 		}
 	}
 
+	// Set when the denoiser plugin produced this frame's colour (it then replaces TAA or the temporal upscaler).
+	bool pt_denoised = false;
+
 	// Execute raytracing (replaces the opaque + motion vector pass). Without a built TLAS and its uniform set there is nothing valid to trace.
 	bool trace = rb_data.is_valid() && raytracing && raytracing->get_shader() && rt_state && rt_uniform_set.is_valid();
 #ifdef RT_VALIDATION_ENABLED
@@ -524,7 +534,17 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 			RD::get_singleton()->draw_command_end_label();
 		}
 
-		raytracing->copy_output_texture(p_render_data);
+		// Ray Reconstruction at the render size writes the denoised linear radiance
+		// where the copy would have gone, ahead of the post-opaque effects.
+		if (pt_denoiser && dlss_rr_enabled && !using_upscaling && raytracing->dlss_rr_has_buffers(rb.ptr())) {
+			RD::get_singleton()->draw_command_begin_label("Path Tracing Denoiser");
+			RENDER_TIMESTAMP("Path Tracing Denoiser");
+			pt_denoised = _pt_denoise(p_render_data, RendererRD::PtDenoiserEffect::MODE_NATIVE, raytracing->rt_get_texture(rb.ptr()), rb->get_internal_texture(0), rb->get_internal_size(), time_step);
+			RD::get_singleton()->draw_command_end_label();
+		}
+		if (!pt_denoised) {
+			raytracing->copy_output_texture(p_render_data);
+		}
 	}
 
 	if (rt_state) {
@@ -601,7 +621,14 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 
 		RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
 
+		// Native Ray Reconstruction already resolved the jittered trace and no TAA
+		// resolve runs after it, so the raster transparents are drawn unjittered.
+		const Vector2 pt_saved_taa_jitter = p_render_data->scene_data->taa_jitter;
+		if (pt_denoised) {
+			p_render_data->scene_data->taa_jitter = Vector2();
+		}
 		uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, false, screen_size, screen_size, p_default_bg_color, false);
+		p_render_data->scene_data->taa_jitter = pt_saved_taa_jitter;
 
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, p_render_data->scene_data->view_count > 1, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true);
 
@@ -648,7 +675,16 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 			dlss_rr_guides.normal_roughness = raytracing->dlss_rr_get_normal_roughness(rb.ptr());
 			dlss_rr_guides.specular_motion_vectors = raytracing->dlss_rr_get_specular_motion_vectors(rb.ptr());
 		}
-		_render_3d_upscaling(p_render_data, scale_type, using_taa, time_step, dlss_rr_guides);
+		// Ray Reconstruction while upscaling takes the temporal upscaler's place.
+		if (pt_denoiser && dlss_rr_enabled && scale_type == SCALE_3D_FSR2 && dlss_rr_guides.active && raytracing->rt_has_depth_texture(rb.ptr())) {
+			RD::get_singleton()->draw_command_begin_label("Path Tracing Denoiser Upscale");
+			RENDER_TIMESTAMP("Path Tracing Denoiser Upscale");
+			pt_denoised = _pt_denoise(p_render_data, RendererRD::PtDenoiserEffect::MODE_UPSCALE, rb->get_internal_texture(0), rb->get_upscaled_texture(0), rb->get_target_size(), time_step);
+			RD::get_singleton()->draw_command_end_label();
+		}
+		if (!pt_denoised) {
+			_render_3d_upscaling(p_render_data, scale_type, using_taa, time_step, dlss_rr_guides);
+		}
 	}
 
 	_debug_draw_cluster(rb);
@@ -696,6 +732,34 @@ bool RenderForwardClusteredPT::pathtracing_is_used(RID p_env, RID p_viewport) co
 			!(raytracing && raytracing->shader && raytracing->shader->is_pipeline_unavailable());
 }
 
+bool RenderForwardClusteredPT::_pt_denoise(const RenderDataRD *p_render_data, RendererRD::PtDenoiserEffect::Mode p_mode, RID p_color, RID p_output, const Size2i &p_output_size, double p_time_step) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	// The denoiser keeps the radiance linear HDR; a non-float colour buffer cannot hold it.
+	if (rb.is_null() || rb->get_base_data_format() != RD::DATA_FORMAT_R16G16B16A16_SFLOAT || !rb->has_velocity_buffer(false)) {
+		return false;
+	}
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	RendererRD::PtDenoiserEffect::Parameters params;
+	params.mode = p_mode;
+	params.color = p_color;
+	params.output = p_output;
+	params.depth = raytracing->rt_get_depth_texture(rb.ptr());
+	params.motion = rb->get_velocity_buffer(false);
+	params.diffuse_albedo = raytracing->dlss_rr_get_diffuse_albedo(rb.ptr());
+	params.specular_albedo = raytracing->dlss_rr_get_specular_albedo(rb.ptr());
+	params.normal_roughness = raytracing->dlss_rr_get_normal_roughness(rb.ptr());
+	params.specular_motion = raytracing->dlss_rr_get_specular_motion_vectors(rb.ptr());
+	params.render_size = rb->get_internal_size();
+	params.output_size = p_output_size;
+	// Same pixel jitter the temporal upscalers take.
+	params.jitter = scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+	params.cam_transform = scene_data->cam_transform;
+	params.cam_projection = scene_data->cam_projection;
+	params.depth_inverted = true; // Reverse-Z.
+	params.frame_time_ms = float(p_time_step * 1000.0);
+	return pt_denoiser->evaluate(rb, params);
+}
+
 bool RenderForwardClusteredPT::_setup_rt() {
 	if (!RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_PIPELINE)) {
 		WARN_PRINT_ONCE("Raytracing not supported on this device.");
@@ -714,6 +778,13 @@ bool RenderForwardClusteredPT::_setup_rt() {
 			rt_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY \n";
 		}
 		raytracing->shader->init(rt_defines);
+
+		// Ray Reconstruction is offered only when the optional plugin initialized on this device.
+		const bool rr_ready = PtDenoiserPlugin::is_ready() && (PtDenoiserPlugin::get_caps() & PT_DENOISER_CAP_RAY_RECONSTRUCTION);
+		SceneShaderRaytracing::set_ray_reconstruction_available(rr_ready);
+		if (rr_ready) {
+			pt_denoiser = memnew(RendererRD::PtDenoiserEffect);
+		}
 	}
 
 	if (!fog_shadows) {
@@ -993,6 +1064,9 @@ RenderForwardClusteredPT::~RenderForwardClusteredPT() {
 	}
 	if (fog_shadows) {
 		memdelete(fog_shadows);
+	}
+	if (pt_denoiser) {
+		memdelete(pt_denoiser);
 	}
 	if (raytracing) {
 		memdelete(raytracing);

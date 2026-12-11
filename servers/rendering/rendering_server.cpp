@@ -36,6 +36,7 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
+#include "servers/rendering/pt_denoiser_plugin.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/shader_language.h"
@@ -2251,6 +2252,21 @@ void RenderingServer::get_argument_options(const StringName &p_function, int p_i
 }
 #endif
 
+Dictionary RenderingServer::get_pathtracing_denoiser_status() const {
+	Dictionary status;
+	const uint32_t caps = PtDenoiserPlugin::is_ready() ? PtDenoiserPlugin::get_caps() : 0;
+	status["status"] = int(PtDenoiserPlugin::get_status());
+	status["ray_reconstruction"] = (caps & PT_DENOISER_CAP_RAY_RECONSTRUCTION) != 0;
+	status["upscale"] = (caps & PT_DENOISER_CAP_UPSCALE) != 0;
+	status["name"] = PtDenoiserPlugin::get_name();
+	status["message"] = PtDenoiserPlugin::get_message();
+	return status;
+}
+
+void RenderingServer::pathtracing_denoiser_reset() {
+	PtDenoiserPlugin::request_reset();
+}
+
 void RenderingServer::_bind_methods() {
 	BIND_CONSTANT(RSE::NO_INDEX_ARRAY);
 	BIND_CONSTANT(RSE::ARRAY_WEIGHTS_SIZE);
@@ -3618,6 +3634,8 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION);
 
 	ClassDB::bind_method(D_METHOD("get_rendering_not_ready_reasons"), &RenderingServer::get_rendering_not_ready_reasons);
+	ClassDB::bind_method(D_METHOD("get_pathtracing_denoiser_status"), &RenderingServer::get_pathtracing_denoiser_status);
+	ClassDB::bind_method(D_METHOD("pathtracing_denoiser_reset"), &RenderingServer::pathtracing_denoiser_reset);
 	BIND_BITFIELD_FLAG(RSE::RENDERING_NOT_READY_PIPELINE_COMPILATION);
 	BIND_BITFIELD_FLAG(RSE::RENDERING_NOT_READY_RT_SHADER_COMPILATION);
 	BIND_BITFIELD_FLAG(RSE::RENDERING_NOT_READY_RT_PENDING_SURFACES);
