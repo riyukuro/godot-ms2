@@ -184,17 +184,20 @@ vec3 lights_sample_cone(LightSample ls, vec2 u, out float pdf) {
 // Attenuation
 // ============================================================================
 
-// Godot-style windowed distance attenuation, identical to the rasterizer's get_omni_attenuation().
+// Godot-style windowed distance attenuation, the rasterizer's get_omni_attenuation() outside the light.
 // window = (1 - (d/range)^4)^2, combined with pow(d, -decay). Not clamped: lights closer than
-// 1 m must brighten past 1.0, which small-range fixture lights rely on. The falloff distance is in
-// metres (RT_WORLD_UNIT_SCALE; at 1 the rasterizer's units), the window's ratio has no unit.
-float lights_get_attenuation(LightSample ls, float inv_max_range, float decay) {
+// 1 m must brighten past 1.0, which small-range fixture lights rely on. Inside a sphere light
+// (p_radius, the light size) the falloff stays at its value on the sphere: a surface in or next to
+// the light is lit like the light's own surface instead of by pow(d, -decay) towards a point at its
+// centre. The falloff distance is in metres (RT_WORLD_UNIT_SCALE; at 1 the rasterizer's units), the
+// window's ratio has no unit.
+float lights_get_attenuation(LightSample ls, float inv_max_range, float decay, float p_radius) {
 	if (ls.distance_sq <= 0.0) {
 		return 1.0; // Directional: no distance attenuation.
 	}
 
 	float distance = sqrt(ls.distance_sq);
-	float atten = pow(max(distance * RT_WORLD_UNIT_SCALE, 0.0001), -decay);
+	float atten = pow(max(max(distance, p_radius) * RT_WORLD_UNIT_SCALE, 0.0001), -decay);
 
 	// Windowed falloff if range is finite (inv_max_range >= 0).
 	if (inv_max_range >= 0.0) {
@@ -342,7 +345,7 @@ float lights_select_weight(RTLightData light, vec3 hit_pos) {
 		vec3 to_l = light.position - hit_pos;
 		LightSample ls;
 		ls.distance_sq = max(dot(to_l, to_l), 1e-10);
-		weight *= lights_get_attenuation(ls, light.inv_max_range, light.attenuation);
+		weight *= lights_get_attenuation(ls, light.inv_max_range, light.attenuation, light.radius);
 	}
 	return weight;
 }
@@ -456,7 +459,7 @@ vec3 lights_evaluate_positional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V,
 	// Distance attenuation.
 	LightSample ls_atten;
 	ls_atten.distance_sq = dist_sq;
-	float atten = lights_get_attenuation(ls_atten, light.inv_max_range, light.attenuation) * spot_atten;
+	float atten = lights_get_attenuation(ls_atten, light.inv_max_range, light.attenuation, light.radius) * spot_atten;
 
 	float spec_mul = lights_get_specular_multiplier(light.specular_amount, material.roughness);
 	vec3 brdf_value = brdf_diffuse + brdf_specular * spec_mul;
