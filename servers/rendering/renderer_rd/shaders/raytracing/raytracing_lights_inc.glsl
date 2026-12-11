@@ -186,14 +186,15 @@ vec3 lights_sample_cone(LightSample ls, vec2 u, out float pdf) {
 
 // Godot-style windowed distance attenuation, identical to the rasterizer's get_omni_attenuation().
 // window = (1 - (d/range)^4)^2, combined with pow(d, -decay). Not clamped: lights closer than
-// 1 unit must brighten past 1.0, which small-range fixture lights rely on.
+// 1 m must brighten past 1.0, which small-range fixture lights rely on. The falloff distance is in
+// metres (RT_WORLD_UNIT_SCALE; at 1 the rasterizer's units), the window's ratio has no unit.
 float lights_get_attenuation(LightSample ls, float inv_max_range, float decay) {
 	if (ls.distance_sq <= 0.0) {
 		return 1.0; // Directional: no distance attenuation.
 	}
 
 	float distance = sqrt(ls.distance_sq);
-	float atten = pow(max(distance, 0.0001), -decay);
+	float atten = pow(max(distance * RT_WORLD_UNIT_SCALE, 0.0001), -decay);
 
 	// Windowed falloff if range is finite (inv_max_range >= 0).
 	if (inv_max_range >= 0.0) {
@@ -254,7 +255,7 @@ vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p
 #ifdef USE_RAY_QUERY_SHADOWS
 	// Ray queries are faster but approximate custom or animated material outputs
 	// with a direct albedo texture sample.
-	return ray_query_shadow_transmittance(origin, direction, 0.001, max_dist - 0.001, p_shadow_mask, 0.0, rng_state);
+	return ray_query_shadow_transmittance(origin, direction, RT_T_MIN, max_dist - RT_T_MIN, p_shadow_mask, 0.0, rng_state);
 #elif defined(USE_SER)
 	PathPayload saved_payload = payload;
 	PathState shadow_ps;
@@ -271,7 +272,7 @@ vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p
 	hitObjectTraceRayEXT(hitObject, tlas,
 			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsNoOpaqueEXT,
 			p_shadow_mask, 0, 0, 0,
-			origin, 0.001, direction, max_dist - 0.001, 0);
+			origin, RT_T_MIN, direction, max_dist - RT_T_MIN, 0);
 
 	shadow_ps = path_unpack(payload);
 	rng_state = shadow_ps.rng_state;
@@ -296,7 +297,7 @@ vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p
 	traceRayEXT(tlas,
 			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsNoOpaqueEXT,
 			p_shadow_mask, 0, 0, 0,
-			origin, 0.001, direction, max_dist - 0.001, 0);
+			origin, RT_T_MIN, direction, max_dist - RT_T_MIN, 0);
 
 	// Unpack the colored visibility written by the miss shader.
 	shadow_ps = path_unpack(payload);
@@ -393,8 +394,8 @@ vec3 lights_evaluate_positional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V,
 	vec3 L;
 	float shadow_dist;
 
-	if (light.radius <= 0.01) {
-		// True point light: exact direction.
+	if (light.radius * RT_WORLD_UNIT_SCALE <= 0.01) {
+		// True point light (1 cm or less): exact direction.
 		L = to_light / max(dist, 0.0001);
 		shadow_dist = dist;
 	} else {

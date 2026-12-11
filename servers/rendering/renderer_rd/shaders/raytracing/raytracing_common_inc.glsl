@@ -14,8 +14,14 @@ layout(constant_id = 0) const uint RT_FLAGS = 0u;
 
 // Unified TLAS masks: bit 0 = opaque camera lane, bit 1 = transparent camera
 // lane, bits 2-7 = shadow-caster groups.
-// Longest bounce, shadow and light ray (the stock fixed length). Primary rays end at the camera far plane.
-#define RT_T_MAX 10000.0
+// The tracer's distance constants are in metres; scenes built in other units set
+// rendering/pathtracing/world_unit_scale (metres per unit, 1 = stock) and the tracer converts here.
+// Not available in any-hit shaders (get_rt_param).
+#define RT_WORLD_UNIT_SCALE get_rt_param(RT_PARAM_WORLD_UNIT_SCALE)
+// Shortest ray (self-intersection guard): 1 mm.
+#define RT_T_MIN (0.001 / RT_WORLD_UNIT_SCALE)
+// Longest bounce, shadow and light ray: 10 km. Primary rays end at the camera far plane.
+#define RT_T_MAX (10000.0 / RT_WORLD_UNIT_SCALE)
 #define RT_VIS_MASK 0x01u
 #define RT_TMASK_TRANSPARENT 0x02u
 #define RT_SHADOW_GROUPS_MASK 0xFCu

@@ -114,6 +114,7 @@ bool RTFogShadows::prepare(RenderRaytracing *p_raytracing, RTViewportState *p_st
 	params.frame_index = p_state->frame_counter;
 	params.trace_shadows = GLOBAL_GET_CACHED(bool, "rendering/pathtracing/volumetric_fog_shadows") ? 1 : 0;
 	params.shadow_mask = RT_SHADOW_GROUPS_MASK & ~uint32_t(p_state->shadow_groups.self_shadow_bit);
+	params.world_unit_scale = MAX((float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/world_unit_scale"), 1.0e-6f);
 	RD::get_singleton()->buffer_update(p_state->fog_shadows_ubo, 0, sizeof(ParamsUBO), &params);
 
 	if (p_state->fog_shadows_uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(p_state->fog_shadows_uniform_set)) {

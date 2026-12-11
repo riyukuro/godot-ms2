@@ -3408,6 +3408,9 @@
 			If [code]true[/code], volumetric fog traces ray query shadows for shadowed lights when path tracing. If [code]false[/code], those lights scatter into the fog unoccluded, which is faster and useful to check whether geometry is blocking the fog lighting.
 			[b]Note:[/b] Only has an effect when path tracing and [member Environment.volumetric_fog_enabled] are enabled on the active [Environment].
 		</member>
+		<member name="rendering/pathtracing/world_unit_scale" type="float" setter="" getter="" default="1.0">
+			The length of one scene unit in meters, for the path tracer only. The path tracer's own distances are in meters: the light distance falloff (a light's [member Light3D.light_energy] is its brightness at 1 meter), the shortest and longest ray, the size below which a light is a point, and the settings in meters such as [member ProjectSettings.rendering/pathtracing/transparency_indirect_range]. A scene built in centimeters sets [code]0.01[/code]. The rasterizer, physics and the light's range in units are not affected. A build that has this setting reports the [code]pt_world_unit_scale[/code] feature tag ([method OS.has_feature]).
+		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
 		</member>

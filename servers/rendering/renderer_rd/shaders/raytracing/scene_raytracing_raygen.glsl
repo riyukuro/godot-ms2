@@ -122,7 +122,7 @@ void dlss_rr_replace_primary_surface(vec3 p_origin, vec3 p_dir, float p_hit_t) {
 				(mirrors == DLSS_RR_REPLACEMENT_MAX_MIRRORS ? GUIDE_LAST_FLAG : 0u);
 		gs.hit_t = -1.0;
 		path_pack(payload, gs);
-		traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, RT_T_MAX, 0);
+		traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, RT_T_MIN, ray_dir, RT_T_MAX, 0);
 		if (payload.hit_t < 0.0 || (payload.packed_bounces_flags & GUIDE_RESULT_FLAG) == 0u) {
 			return;
 		}
@@ -235,11 +235,11 @@ void main() {
 
 #ifdef USE_SER
 			hitObjectEXT hitObject;
-			hitObjectTraceRayEXT(hitObject, tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, t_far, 0);
+			hitObjectTraceRayEXT(hitObject, tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, RT_T_MIN, ray_dir, t_far, 0);
 			reorderThreadEXT(hitObject);
 			hitObjectExecuteShaderEXT(hitObject, 0);
 #else
-			traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, 0.001, ray_dir, t_far, 0);
+			traceRayEXT(tlas, RT_RAY_FLAGS, RT_VIS_MASK, 0, 0, 0, ray_origin, RT_T_MIN, ray_dir, t_far, 0);
 #endif
 
 			ps = path_unpack(payload);
@@ -297,7 +297,7 @@ void main() {
 						: is_singular_path(flags_entry) ? RT_PARAM_MAX_TRANSPARENCY_LAYERS_REFLECTION
 														: RT_PARAM_MAX_TRANSPARENCY_LAYERS_INDIRECT;
 				uint layer_cap = min(uint(get_rt_param(layer_param)), 64u);
-				float peel_tmin = 0.001;
+				float peel_tmin = RT_T_MIN;
 				for (uint l = 0u; l < layer_cap && T_total > (1.0 / 256.0) && peel_tmin < seg_end; l++) {
 					ps.hit_t = -1.0;
 					ps.packed_bounces_flags = flags_entry | PEEL_RAY_FLAG;
@@ -842,7 +842,8 @@ void main() {
 		vec3 fade_view_pos = (fade_view_mat * vec4(h.hit_pos, 1.0)).xyz;
 		if ((mat.flags & RT_MAT_FLAG_DISTANCE_FADE) != 0u) {
 			vec2 distance_fade = unpackHalf2x16(mat.distance_fade);
-			m.alpha *= clamp(smoothstep(distance_fade.x, distance_fade.y, length(fade_view_pos)), 0.0, 1.0);
+			// Stored in metres (half floats would overflow at 65504 scene units).
+			m.alpha *= clamp(smoothstep(distance_fade.x, distance_fade.y, length(fade_view_pos) * RT_WORLD_UNIT_SCALE), 0.0, 1.0);
 		}
 		if ((mat.flags & RT_MAT_FLAG_PROXIMITY_FADE) != 0u && (payload.packed_bounces_flags & PEEL_RAY_FLAG) != 0u) {
 			// Peel rays carry the segment's opaque NDC depth; 0.0 = far (no fade).

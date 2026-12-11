@@ -56,6 +56,12 @@ using namespace RendererSceneRenderImplementation;
 // Grouping variants kept per mesh. Variants appear when material state changes which surfaces merge.
 static constexpr uint32_t RT_MESH_GROUP_MAX_VARIANTS = 4;
 
+// Metres per scene unit (rendering/pathtracing/world_unit_scale, 1 = stock). The tracer's own distance
+// constants and its settings in metres are converted with it; raster and gameplay never see it.
+static float _rt_world_unit_scale() {
+	return MAX((float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/world_unit_scale"), 1.0e-6f);
+}
+
 RTBlasTransformPool::Slot RTBlasTransformPool::allocate(const float *p_matrix) {
 	RD *rd = RD::get_singleton();
 	if (free_slots.is_empty()) {
@@ -3623,10 +3629,11 @@ RTMaterialData *RenderRaytracing::process_material(RID p_material_rid, uint16_t 
 		Variant dist_min_var = material_storage->material_get_param(p_material_rid, "distance_fade_min");
 		Variant dist_max_var = material_storage->material_get_param(p_material_rid, "distance_fade_max");
 		if (dist_min_var.get_type() == Variant::FLOAT && dist_max_var.get_type() == Variant::FLOAT) {
-			// Dither modes are approximated as smooth alpha fade in RT.
+			// Dither modes are approximated as smooth alpha fade in RT. In metres: the half floats hold 65504 at most.
 			mat.flags |= RT_MAT_FLAG_DISTANCE_FADE;
-			mat.distance_fade.min_distance = Math::make_half_float(float(dist_min_var));
-			mat.distance_fade.max_distance = Math::make_half_float(float(dist_max_var));
+			const float scale = _rt_world_unit_scale();
+			mat.distance_fade.min_distance = Math::make_half_float(float(dist_min_var) * scale);
+			mat.distance_fade.max_distance = Math::make_half_float(float(dist_max_var) * scale);
 		}
 	}
 
@@ -5539,12 +5546,15 @@ const RenderRaytracing::DecalCacheEntry &RenderRaytracing::_get_decal_cache_entr
 // Elements behind the camera fade from 1 to RT_BEHIND_CAMERA_PENALTY over RT_BEHIND_CAMERA_BUFFER meters.
 static constexpr float RT_BEHIND_CAMERA_PENALTY = 0.05f;
 static constexpr float RT_BEHIND_CAMERA_BUFFER = 20.0f;
+// Closest distance a light is ranked at: 10 cm.
+static constexpr float RT_LIGHT_SCORE_MIN_DISTANCE = 0.1f;
 // Bonus for decals selected last frame, so the set doesn't flicker at the budget edge.
 static constexpr float RT_DECAL_HYSTERESIS = 1.25f;
 
 // p_forward_depth is positive in front of the camera.
 static float _rt_behind_camera_factor(float p_forward_depth) {
-	const float t = CLAMP((p_forward_depth + RT_BEHIND_CAMERA_BUFFER) / RT_BEHIND_CAMERA_BUFFER, 0.0f, 1.0f);
+	const float buffer = RT_BEHIND_CAMERA_BUFFER / _rt_world_unit_scale();
+	const float t = CLAMP((p_forward_depth + buffer) / buffer, 0.0f, 1.0f);
 	return Math::lerp(RT_BEHIND_CAMERA_PENALTY, 1.0f, t);
 }
 
@@ -5742,7 +5752,8 @@ uint32_t RenderRaytracing::gather_lights(const RenderDataRD *p_render_data, cons
 		if (distance_fade <= 0.0f) {
 			return;
 		}
-		float dist_sq = MAX(to_light.dot(to_light), 0.01f);
+		const float min_distance = RT_LIGHT_SCORE_MIN_DISTANCE / _rt_world_unit_scale();
+		float dist_sq = MAX(to_light.dot(to_light), min_distance * min_distance);
 		Color color = ls->light_get_color(base);
 		float energy = ls->light_get_param(base, RSE::LIGHT_PARAM_ENERGY);
 		float lum = color.r * 0.2126f + color.g * 0.7152f + color.b * 0.0722f;
@@ -6003,8 +6014,11 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_MAX_TRANSPARENCY_LAYERS_INDIRECT] = (float)GLOBAL_GET_CACHED(int, "rendering/pathtracing/max_transparency_layers_indirect");
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_MAX_BOUNCE] = (float)GLOBAL_GET_CACHED(int, "rendering/pathtracing/transparency_max_bounce");
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENT_COUNT] = (float)p_state->transparent_instance_count;
-		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_INDIRECT_RANGE] = (float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/transparency_indirect_range");
-		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_INDIRECT_FADE] = (float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/transparency_indirect_fade");
+		// The settings are in metres, the shaders compare scene distances.
+		const float world_unit_scale = _rt_world_unit_scale();
+		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_WORLD_UNIT_SCALE] = world_unit_scale;
+		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_INDIRECT_RANGE] = (float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/transparency_indirect_range") / world_unit_scale;
+		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_TRANSPARENCY_INDIRECT_FADE] = (float)GLOBAL_GET_CACHED(double, "rendering/pathtracing/transparency_indirect_fade") / world_unit_scale;
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_SKY_SCREEN_ENABLED] = p_state->sky_screen_enabled ? 1.0f : 0.0f;
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_FRAME_INDEX] = float(p_state->frame_counter++);
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_DECAL_COUNT] = float(p_state->decal_count);

@@ -491,6 +491,12 @@ bool OS::has_feature(const String &p_feature) {
 		return true;
 	}
 
+	// Marker of the path tracer world unit scale (rendering/pathtracing/world_unit_scale): a project that sets its light
+	// energies for the scale can check that the tracer applies it.
+	if (p_feature == "pt_world_unit_scale") {
+		return true;
+	}
+
 #ifdef DEBUG_ENABLED
 	if (p_feature == "debug") {
 		return true;

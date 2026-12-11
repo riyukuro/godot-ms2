@@ -58,7 +58,7 @@ private:
 		uint32_t frame_index;
 		uint32_t trace_shadows;
 		uint32_t shadow_mask; // TLAS shadow-caster groups, without the SELF_SHADOWING group.
-		uint32_t pad;
+		float world_unit_scale; // rendering/pathtracing/world_unit_scale.
 	};
 
 	VolumetricFogProcessShaderRD shader;

@@ -318,7 +318,7 @@ uint rt_receiver_shadow_mask(uint p_geometry_idx) {
 
 bool debug_is_camera_visible(uint p_geometry_idx, vec3 p_origin, vec3 p_direction, float p_t) {
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, RT_VIS_MASK, p_origin, max(p_t - 0.01, 0.0), p_direction, p_t + 0.01);
+	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, RT_VIS_MASK, p_origin, max(p_t - RT_T_MIN * 10.0, 0.0), p_direction, p_t + RT_T_MIN * 10.0);
 	while (rayQueryProceedEXT(rq)) {
 		if (RT_RQ_GEOMETRY_IDX(rq, false) == p_geometry_idx) {
 			rayQueryConfirmIntersectionEXT(rq);
@@ -350,7 +350,7 @@ vec3 debug_directional_shadow_blocker(vec3 p_geometry_normal, uint p_receiver_sh
 	vec3 origin = offset_ray_origin(gl_WorldRayOriginEXT + gl_WorldRayDirectionEXT * gl_HitTEXT, p_geometry_normal);
 	vec3 transmittance = vec3(1.0);
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, RT_SHADOW_GROUPS_MASK & p_receiver_shadow_mask, origin, 0.001, to_sun, RT_T_MAX);
+	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, RT_SHADOW_GROUPS_MASK & p_receiver_shadow_mask, origin, RT_T_MIN, to_sun, RT_T_MAX);
 	while (rayQueryProceedEXT(rq)) {
 		uint geometry_idx = RT_RQ_GEOMETRY_IDX(rq, false);
 		uint mat_flags = rt_entry_material_flags(geometry_idx);
@@ -476,7 +476,7 @@ void debug_visualize(int vis_mode, MaterialDebugInputs dbg, float alpha) {
 				ps.radiance = vec3(0.1, 0.1, 0.4);
 			}
 		} else {
-			float spec_hit_t = gl_HitTEXT;
+			float spec_hit_t = gl_HitTEXT * RT_WORLD_UNIT_SCALE;
 			float v = clamp(log(spec_hit_t + 1.0) / log(1000.0), 0.0, 1.0);
 			vec3 color;
 			if (v < 0.33) {
@@ -709,7 +709,7 @@ vec2 dlss_rr_specular_motion_vector(vec3 p_hit_pos, vec3 p_prev_hit_pos, vec3 p_
 	vec3 spec_origin = offset_ray_origin(p_hit_pos, spec_dir);
 	rayQueryEXT spec_rq;
 	// A/B: TerminateOnFirstHit stops at whichever hit traversal finds first, not the closest.
-	rayQueryInitializeEXT(spec_rq, tlas, RT_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, p_mask, spec_origin, 0.001, spec_dir, RT_T_MAX);
+	rayQueryInitializeEXT(spec_rq, tlas, RT_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, p_mask, spec_origin, RT_T_MIN, spec_dir, RT_T_MAX);
 	while (rayQueryProceedEXT(spec_rq)) {
 		if (rayQueryGetIntersectionTypeEXT(spec_rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
 				ray_query_alpha_test(
