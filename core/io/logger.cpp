@@ -38,11 +38,87 @@
 #include "core/string/regex.h"
 #include "core/templates/rb_set.h"
 
+#include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <time.h>
 
 #if defined(MINGW_ENABLED) || defined(_MSC_VER)
 #define sprintf sprintf_s
 #endif
+
+namespace {
+
+struct ReentrancyGuard {
+	bool &flag;
+	explicit ReentrancyGuard(bool &p_flag) :
+			flag(p_flag) {
+		flag = true;
+	}
+	~ReentrancyGuard() {
+		flag = false;
+	}
+};
+
+// Formats local wall-clock time as "[YYYY-MM-DD HH:MM:SS.fff] " (26 ASCII bytes) into a stack buffer with no allocation.
+static int format_local_timestamp(char *p_out) {
+	using namespace std::chrono;
+	const auto ms_since_epoch = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+	time_t secs = static_cast<time_t>(ms_since_epoch / 1000);
+	int ms = static_cast<int>(ms_since_epoch % 1000);
+	if (ms < 0) {
+		ms += 1000;
+		secs -= 1;
+	}
+
+	struct tm local_tm = {};
+#if defined(_WIN32)
+	localtime_s(&local_tm, &secs);
+#else
+	localtime_r(&secs, &local_tm);
+#endif
+
+	auto write2 = [](char *p_dst, int p_val) {
+		const int v = p_val < 0 ? 0 : (p_val > 99 ? 99 : p_val);
+		p_dst[0] = static_cast<char>('0' + v / 10);
+		p_dst[1] = static_cast<char>('0' + v % 10);
+	};
+	auto write3 = [](char *p_dst, int p_val) {
+		const int v = p_val < 0 ? 0 : (p_val > 999 ? 999 : p_val);
+		p_dst[0] = static_cast<char>('0' + v / 100);
+		p_dst[1] = static_cast<char>('0' + (v / 10) % 10);
+		p_dst[2] = static_cast<char>('0' + v % 10);
+	};
+	auto write4 = [&](char *p_dst, int p_val) {
+		const int v = p_val < 0 ? 0 : (p_val > 9999 ? 9999 : p_val);
+		write2(p_dst, v / 100);
+		write2(p_dst + 2, v % 100);
+	};
+
+	p_out[0] = '[';
+	write4(p_out + 1, local_tm.tm_year + 1900);
+	p_out[5] = '-';
+	write2(p_out + 6, local_tm.tm_mon + 1);
+	p_out[8] = '-';
+	write2(p_out + 9, local_tm.tm_mday);
+	p_out[11] = ' ';
+	write2(p_out + 12, local_tm.tm_hour);
+	p_out[14] = ':';
+	write2(p_out + 15, local_tm.tm_min);
+	p_out[17] = ':';
+	write2(p_out + 18, local_tm.tm_sec);
+	p_out[20] = '.';
+	write3(p_out + 21, ms);
+	p_out[24] = ']';
+	p_out[25] = ' ';
+	p_out[26] = '\0';
+	return 26;
+}
+
+static thread_local bool rotated_logger_in_write = false;
+
+} // namespace
 
 bool Logger::should_log(bool p_err) {
 	return (!p_err || CoreGlobals::print_error_enabled) && (p_err || CoreGlobals::print_line_enabled);
@@ -165,9 +241,10 @@ void RotatedFileLogger::rotate_file() {
 	file->detach_from_objectdb(); // Note: This FileAccess instance will exist longer than ObjectDB, therefore can't be registered in ObjectDB.
 }
 
-RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files) :
+RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files, bool p_timestamp_lines) :
 		base_path(p_base_path.simplify_path()),
-		max_files(p_max_files > 0 ? p_max_files : 1) {
+		max_files(p_max_files > 0 ? p_max_files : 1),
+		timestamp_lines(p_timestamp_lines) {
 	rotate_file();
 
 	strip_ansi_regex.instantiate();
@@ -175,39 +252,125 @@ RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files)
 	strip_ansi_regex->compile("\u001b\\[((?:\\d|;)*)([a-zA-Z])");
 }
 
-void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
-	if (!should_log(p_err)) {
+void RotatedFileLogger::write_formatted_locked(const char *p_buf, int p_len, bool p_flush, bool p_stamp_if_line_start) {
+	if (p_len <= 0 || file.is_null()) {
 		return;
 	}
 
-	if (file.is_valid()) {
-		const int static_buf_size = 512;
-		char static_buf[static_buf_size];
-		char *buf = static_buf;
-		va_list list_copy;
-		va_copy(list_copy, p_list);
-		int len = vsnprintf(buf, static_buf_size, p_format, p_list);
-		if (len >= static_buf_size) {
-			buf = (char *)Memory::alloc_static(len + 1);
-			vsnprintf(buf, len + 1, p_format, list_copy);
+	const char *payload = p_buf;
+	int payload_len = p_len;
+
+	if (timestamp_lines && p_stamp_if_line_start && at_line_start) {
+		// Preserve leading blank lines (e.g. startup separator, crash banner leading '\n') without stamping an empty line.
+		int lead = 0;
+		while (lead < payload_len && (payload[lead] == '\n' || payload[lead] == '\r')) {
+			lead++;
 		}
-		va_end(list_copy);
-
-		// Strip ANSI escape codes (such as those inserted by `print_rich()`)
-		// before writing to file, as text editors cannot display those
-		// correctly.
-		file->store_string(strip_ansi_regex->sub(String::utf8(buf), "", true));
-
-		if (len >= static_buf_size) {
-			Memory::free_static(buf);
+		if (lead > 0) {
+			file->store_buffer(reinterpret_cast<const uint8_t *>(payload), lead);
+			payload += lead;
+			payload_len -= lead;
 		}
-
-		if (p_err || _flush_stdout_on_print) {
-			// Don't always flush when printing stdout to avoid performance
-			// issues when `print()` is spammed in release builds.
-			file->flush();
+		if (payload_len > 0) {
+			char ts_buf[32];
+			const int ts_len = format_local_timestamp(ts_buf);
+			file->store_buffer(reinterpret_cast<const uint8_t *>(ts_buf), ts_len);
 		}
 	}
+
+	if (payload_len > 0) {
+		// Strip ANSI escape codes (such as those inserted by `print_rich()`)
+		// before writing to file, as text editors cannot display those
+		// correctly. Skip regex/String allocation when no ESC byte is present.
+		if (memchr(payload, '\x1b', payload_len) != nullptr) {
+			file->store_string(strip_ansi_regex->sub(String::utf8(payload, payload_len), "", true));
+		} else {
+			file->store_buffer(reinterpret_cast<const uint8_t *>(payload), payload_len);
+		}
+	}
+
+	at_line_start = (p_buf[p_len - 1] == '\n');
+
+	if (p_flush) {
+		// Don't always flush when printing stdout to avoid performance
+		// issues when `print()` is spammed in release builds.
+		file->flush();
+	}
+}
+
+void RotatedFileLogger::write_vformatted_locked(const char *p_format, va_list p_list, bool p_flush, bool p_stamp_if_line_start) {
+	const int static_buf_size = 512;
+	char static_buf[static_buf_size];
+	char *buf = static_buf;
+	va_list list_copy;
+	va_copy(list_copy, p_list);
+	int len = vsnprintf(buf, static_buf_size, p_format, p_list);
+	if (len >= static_buf_size) {
+		buf = (char *)Memory::alloc_static(len + 1);
+		vsnprintf(buf, len + 1, p_format, list_copy);
+	}
+	va_end(list_copy);
+
+	if (len > 0) {
+		write_formatted_locked(buf, len, p_flush, p_stamp_if_line_start);
+	}
+
+	if (len >= static_buf_size) {
+		Memory::free_static(buf);
+	}
+}
+
+void RotatedFileLogger::logf_stamped_locked(const char *p_format, ...) {
+	va_list argp;
+	va_start(argp, p_format);
+	write_vformatted_locked(p_format, argp, false, true);
+	va_end(argp);
+}
+
+void RotatedFileLogger::logf_continuation_locked(const char *p_format, ...) {
+	va_list argp;
+	va_start(argp, p_format);
+	write_vformatted_locked(p_format, argp, false, false);
+	va_end(argp);
+}
+
+void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
+	if (!should_log(p_err) || file.is_null() || rotated_logger_in_write) {
+		return;
+	}
+
+	ReentrancyGuard guard(rotated_logger_in_write);
+	MutexLock lock(log_mutex);
+	write_vformatted_locked(p_format, p_list, p_err || _flush_stdout_on_print, true);
+}
+
+void RotatedFileLogger::log_error(const char *p_function, const char *p_file, int p_line, const char *p_code, const char *p_rationale, bool p_editor_notify, ErrorType p_type, const Vector<Ref<ScriptBacktrace>> &p_script_backtraces) {
+	if (!should_log(true) || file.is_null() || rotated_logger_in_write) {
+		return;
+	}
+
+	ReentrancyGuard guard(rotated_logger_in_write);
+	MutexLock lock(log_mutex);
+
+	if (!at_line_start) {
+		file->store_8('\n');
+		at_line_start = true;
+	}
+
+	const char *err_type = error_type_string(p_type);
+	const char *err_details = (p_rationale && *p_rationale) ? p_rationale : (p_code ? p_code : "");
+
+	logf_stamped_locked("%s: %s\n", err_type, err_details);
+	logf_continuation_locked("   at: %s (%s:%i)\n", p_function ? p_function : "", p_file ? p_file : "", p_line);
+
+	for (const Ref<ScriptBacktrace> &backtrace : p_script_backtraces) {
+		if (!backtrace->is_empty()) {
+			const CharString bt_utf8 = backtrace->format(3).utf8();
+			logf_continuation_locked("%s\n", bt_utf8.get_data());
+		}
+	}
+
+	file->flush();
 }
 
 void StdLogger::logv(const char *p_format, va_list p_list, bool p_err) {
