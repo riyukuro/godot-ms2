@@ -241,6 +241,21 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 	RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	// Note: Color and depth buffer is only used for our debug mode, we don't support stereo rendering for this.
 	cluster_builder->setup(p_render_buffers->get_internal_size(), p_render_buffers->get_max_cluster_elements(), p_render_buffers->get_depth_texture(0), sampler, p_render_buffers->get_internal_texture(0));
+
+	if (RenderForwardClustered::get_singleton()->saturate_each_blend && p_render_buffers->get_view_count() == 1 && p_render_buffers->get_base_data_format() != RD::DATA_FORMAT_R8G8B8A8_UNORM) {
+		// The two copies around the 8-bit transparent pass (scene color into the 8-bit target, the result back), compiled here
+		// rather than on their first use. The 8-bit target's format matches get_alpha_saturate_texture's.
+		const bool msaa = p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+		RD::AttachmentFormat af;
+		af.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		af.samples = msaa ? p_render_buffers->get_texture_samples() : RD::TEXTURE_SAMPLES_1;
+		af.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, msaa, p_render_buffers->get_can_be_storage());
+		Vector<RD::AttachmentFormat> attachments;
+		attachments.push_back(af);
+		RendererRD::CopyEffects *copy = RendererRD::CopyEffects::get_singleton();
+		copy->copy_to_fb_precompile(RD::get_singleton()->framebuffer_format_create(attachments));
+		copy->copy_to_fb_precompile(RD::get_singleton()->framebuffer_get_format(FramebufferCacheRD::get_singleton()->get_cache_multiview(1, p_render_buffers->get_internal_texture(0))));
+	}
 }
 
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_only_fb() {
@@ -291,13 +306,13 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_alpha_saturate_texture(bool p_msaa) {
 	ERR_FAIL_NULL_V(render_buffers, RID());
 	const bool msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
-	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALPHA_SATURATE)) {
-		render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALPHA_SATURATE, RD::DATA_FORMAT_R8G8B8A8_UNORM, RenderSceneBuffersRD::get_color_usage_bits(msaa, false, render_buffers->get_can_be_storage()));
+	if (!render_buffers->has_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE)) {
+		render_buffers->create_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE, RD::DATA_FORMAT_R8G8B8A8_UNORM, RenderSceneBuffersRD::get_color_usage_bits(msaa, false, render_buffers->get_can_be_storage()));
 		if (msaa) {
-			render_buffers->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_ALPHA_SATURATE_MSAA, RD::DATA_FORMAT_R8G8B8A8_UNORM, RenderSceneBuffersRD::get_color_usage_bits(false, true, render_buffers->get_can_be_storage()), render_buffers->get_texture_samples());
+			render_buffers->create_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE_MSAA, RD::DATA_FORMAT_R8G8B8A8_UNORM, RenderSceneBuffersRD::get_color_usage_bits(false, true, render_buffers->get_can_be_storage()), render_buffers->get_texture_samples());
 		}
 	}
-	return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, (p_msaa && msaa) ? RB_TEX_ALPHA_SATURATE_MSAA : RB_TEX_ALPHA_SATURATE);
+	return render_buffers->get_texture(RB_SCOPE_ALPHA_SATURATE, (p_msaa && msaa) ? RB_TEX_ALPHA_SATURATE_MSAA : RB_TEX_ALPHA_SATURATE);
 }
 
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_alpha_saturate_fb(bool p_with_depth) {
@@ -2764,13 +2779,22 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, p_render_data);
 	}
 
-	// The transparent list blends in an 8-bit target when the project asks for it (rendering/transparency/saturate_each_blend):
-	// not for reflection probes, stereo, path tracing (its scene holds linear values above 1) or an HDR buffer the project keeps
-	// above 1 on purpose (the setting is then off). With MSAA the OIT pass would composite into the MSAA color this skips.
-	const bool alpha_saturate = rb_data.is_valid() && !is_reflection_probe && rb->get_view_count() == 1 && render_list[RENDER_LIST_ALPHA].elements.size() > 0 &&
-			GLOBAL_GET_CACHED(bool, "rendering/transparency/saturate_each_blend") && rb->get_base_data_format() != RD::DATA_FORMAT_R8G8B8A8_UNORM &&
+	// The transparent list blends in an 8-bit target when the project asks for it (rendering/transparency/saturate_each_blend)
+	// and the viewport has not turned it off (RenderingServer.viewport_set_saturate_each_blend, e.g. for HDR output, which
+	// keeps values above 1 on purpose): not for reflection probes, stereo, path tracing (its scene holds linear values above
+	// 1) or an 8-bit buffer. Everything in the alpha list goes through it, editor gizmos included.
+	// The screen texture (hint_screen_texture) is copied before this pass, so it holds the opaque scene unclamped.
+	// With MSAA the OIT pass would composite into the MSAA color this skips, so the pass is off then; without MSAA the OIT
+	// pass composites after it, unclamped.
+	const bool alpha_saturate_wanted = saturate_each_blend && rb_data.is_valid() && rb->get_saturate_each_blend();
+	const bool alpha_saturate = alpha_saturate_wanted && !is_reflection_probe && rb->get_view_count() == 1 && render_list[RENDER_LIST_ALPHA].elements.size() > 0 &&
+			rb->get_base_data_format() != RD::DATA_FORMAT_R8G8B8A8_UNORM &&
 			!(p_render_data->environment.is_valid() && environment_get_pathtracing_enabled(p_render_data->environment)) &&
 			!(use_msaa && scene_state.oit_pass_available && render_list[RENDER_LIST_OIT].elements.size() > 0);
+	if (!alpha_saturate_wanted && rb.is_valid() && rb->has_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE)) {
+		// Turned off for this viewport: free the 8-bit targets (they come back on the next use).
+		rb->clear_context(RB_SCOPE_ALPHA_SATURATE);
+	}
 
 	RENDER_TIMESTAMP("Render 3D Transparent Pass");
 
@@ -5035,7 +5059,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
 				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 
-				if (alpha && !multiview && GLOBAL_GET_CACHED(bool, "rendering/transparency/saturate_each_blend")) {
+				if (alpha && !multiview && saturate_each_blend) {
 					// The transparent list in the 8-bit target.
 					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(RD::DATA_FORMAT_R8G8B8A8_UNORM, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
@@ -5497,6 +5521,7 @@ void RenderForwardClustered::_update_shader_quality_settings() {
 RenderForwardClustered::RenderForwardClustered() {
 	singleton = this;
 	preserve_front_facing_when_mirrored = GLOBAL_GET("rendering/shading/overrides/preserve_front_facing_when_mirrored");
+	saturate_each_blend = GLOBAL_GET("rendering/transparency/saturate_each_blend");
 
 	/* SCENE SHADER */
 

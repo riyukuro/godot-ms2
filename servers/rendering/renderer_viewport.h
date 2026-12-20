@@ -73,6 +73,7 @@ public:
 		bool use_taa = false;
 		bool use_pathtracing = true;
 		bool use_debanding = false;
+		bool saturate_each_blend = true;
 		bool force_motion_vectors = false;
 
 		String debug_name;
@@ -172,6 +173,7 @@ public:
 			debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 			screen_space_aa = RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED;
 			use_debanding = false;
+			saturate_each_blend = true;
 			use_occlusion_culling = false;
 			occlusion_buffer_dirty = true;
 
@@ -285,6 +287,7 @@ public:
 	void viewport_set_use_pathtracing(RID p_viewport, bool p_use_pathtracing);
 	bool viewport_get_use_pathtracing(RID p_viewport) const;
 	void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding);
+	void viewport_set_saturate_each_blend(RID p_viewport, bool p_enable);
 	void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors);
 	void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling);
 	void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread);

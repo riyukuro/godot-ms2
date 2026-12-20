@@ -805,6 +805,7 @@ public:
 	FUNC2(viewport_set_use_taa, RID, bool)
 	FUNC2(viewport_set_use_pathtracing, RID, bool)
 	FUNC2(viewport_set_use_debanding, RID, bool)
+	FUNC2(viewport_set_saturate_each_blend, RID, bool)
 	FUNC2(viewport_set_force_motion_vectors, RID, bool)
 	FUNC2(viewport_set_debug_name, RID, const String &)
 	FUNC2(viewport_set_use_occlusion_culling, RID, bool)

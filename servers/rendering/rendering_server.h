@@ -612,6 +612,7 @@ public:
 	virtual void viewport_set_use_pathtracing(RID p_viewport, bool p_use_pathtracing) = 0;
 
 	virtual void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding) = 0;
+	virtual void viewport_set_saturate_each_blend(RID p_viewport, bool p_enable) = 0;
 
 	virtual void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors) = 0;
 	// Prefixes this viewport's GPU marker labels (see --gpu-markers).

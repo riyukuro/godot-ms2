@@ -407,6 +407,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	if ((scenario_draw_canvas_bg || can_draw_3d) && !p_viewport->render_buffers.is_valid()) {
 		//wants to draw 3D but there is no render buffer, create
 		p_viewport->render_buffers = RSG::scene->render_buffers_create();
+		p_viewport->render_buffers->set_saturate_each_blend(p_viewport->saturate_each_blend);
 
 		_configure_3d_render_buffers(p_viewport);
 	}
@@ -1525,6 +1526,17 @@ void RendererViewport::viewport_set_use_debanding(RID p_viewport, bool p_use_deb
 	viewport->use_debanding = p_use_debanding;
 	RSG::texture_storage->render_target_set_use_debanding(viewport->render_target, p_use_debanding);
 	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_saturate_each_blend(RID p_viewport, bool p_enable) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	// Read per frame by the renderer; the buffers keep their configuration.
+	viewport->saturate_each_blend = p_enable;
+	if (viewport->render_buffers.is_valid()) {
+		viewport->render_buffers->set_saturate_each_blend(p_enable);
+	}
 }
 
 void RendererViewport::viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors) {

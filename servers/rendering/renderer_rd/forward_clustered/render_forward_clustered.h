@@ -60,6 +60,7 @@
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
 #define RB_TEX_OIT_ACCUM SNAME("oit_accum")
 #define RB_TEX_OIT_REVEAL SNAME("oit_reveal")
+#define RB_SCOPE_ALPHA_SATURATE SNAME("forward_clustered_alpha_saturate")
 #define RB_TEX_ALPHA_SATURATE SNAME("alpha_saturate")
 #define RB_TEX_ALPHA_SATURATE_MSAA SNAME("alpha_saturate_msaa")
 namespace RendererSceneRenderImplementation {
@@ -499,6 +500,7 @@ protected:
 	static RenderForwardClustered *singleton;
 
 	bool preserve_front_facing_when_mirrored = false; // rendering/shading/overrides/preserve_front_facing_when_mirrored, read on startup.
+	bool saturate_each_blend = false; // rendering/transparency/saturate_each_blend, read on startup (the precompile is keyed on it).
 	bool motion_age_out_external = false; // True while the path tracer renders: it ages motion vectors in its own pre-pass.
 
 	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false);
