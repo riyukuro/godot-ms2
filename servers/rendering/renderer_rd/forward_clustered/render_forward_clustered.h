@@ -60,6 +60,8 @@
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
 #define RB_TEX_OIT_ACCUM SNAME("oit_accum")
 #define RB_TEX_OIT_REVEAL SNAME("oit_reveal")
+#define RB_TEX_ALPHA_SATURATE SNAME("alpha_saturate")
+#define RB_TEX_ALPHA_SATURATE_MSAA SNAME("alpha_saturate_msaa")
 namespace RendererSceneRenderImplementation {
 
 class RenderForwardClustered : public RendererSceneRenderRD {
@@ -170,6 +172,8 @@ public:
 
 		RID get_color_only_fb();
 		RID get_color_pass_fb(uint32_t p_color_pass_flags);
+		RID get_alpha_saturate_texture(bool p_msaa);
+		RID get_alpha_saturate_fb(bool p_with_depth);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
 		RID get_velocity_only_fb();
