@@ -293,7 +293,8 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 				internal->active.set();
 				HashMap<StringName, Vector<AudioFrame>> bus_map;
 				bus_map[_get_actual_bus()] = volume_vector;
-				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
+				// The playback starts with the cues from the panning update above, so its first block already has them.
+				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz, false, spatial_params);
 				setplayback.unref();
 				setplay.set(-1);
 			}
@@ -372,6 +373,41 @@ static void _apply_max_volume_from_vector(Vector<AudioFrame> &r_tgt_volume_vecto
 	}
 }
 
+// Spherical-head cues for headphones (Woodworth delay, Brown and Duda head shadow) from the source position in listener space.
+// Only the far ear changes: it is delayed and its high frequencies are cut. Sources straight ahead, behind, above or below stay flat.
+// `p_strength` scales both cues (0 = none, 1 = full), so non-positional voices with no panning get none.
+static void _calc_spatial_cues(const Vector3 &p_local_pos, float p_strength, Vector2 &r_delay, Vector2 &r_shadow_cut) {
+	static constexpr double HEAD_RADIUS = 0.0875; // Metres, same as the AudioServer filter.
+	static constexpr double SPEED_OF_SOUND = 343.0;
+	static constexpr double ALPHA_MIN = 0.1;
+	static constexpr double THETA_MIN = Math::PI * 150.0 / 180.0;
+
+	r_delay = Vector2();
+	r_shadow_cut = Vector2();
+	const double length = p_local_pos.length();
+	if (length < CMP_EPSILON || p_strength <= 0.0f) {
+		return;
+	}
+	const double strength = MIN(1.0, double(p_strength));
+	// Angle between the source and the median plane; +X is the listener's right.
+	const double lateral = Math::asin(CLAMP(double(p_local_pos.x) / length, -1.0, 1.0));
+	const double side = Math::abs(lateral);
+	const double delay = HEAD_RADIUS / SPEED_OF_SOUND * (side + Math::sin(side)) * strength;
+	// High-frequency gain of the far ear, whose incidence angle is 90 degrees plus the lateral angle, relative to a source ahead.
+	const auto alpha = [](double p_theta) {
+		return (1.0 + ALPHA_MIN / 2.0) + (1.0 - ALPHA_MIN / 2.0) * Math::cos(p_theta / THETA_MIN * Math::PI);
+	};
+	const double far_gain = CLAMP(alpha(Math::PI / 2.0 + side) / alpha(Math::PI / 2.0), 0.0, 1.0);
+	const double cut = (1.0 - far_gain) * strength;
+	if (lateral > 0.0) {
+		r_delay.x = delay;
+		r_shadow_cut.x = cut;
+	} else if (lateral < 0.0) {
+		r_delay.y = delay;
+		r_shadow_cut.y = cut;
+	}
+}
+
 static float _get_max_volume(const FixedVector<AudioFrame, AuSC::MAX_CHANNELS_PER_BUS> &p_src_volume_vector) {
 	float max_vol = 0.0;
 	for (const AudioFrame &frame : p_src_volume_vector) {
@@ -423,6 +459,7 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	float pitch_scale_weight = 0.0F;
 
 	bool has_any_listener_in_range = false;
+	Vector3 spatial_local_pos;
 	linear_attenuation = 0;
 	for (Camera3D *camera : cameras) {
 		if (!camera) {
@@ -468,6 +505,9 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			if (dist > total_max || total_max > max_distance) {
 				continue; //can't hear this sound in this listener
 			}
+		}
+		if (!has_any_listener_in_range) {
+			spatial_local_pos = local_pos;
 		}
 		has_any_listener_in_range = true;
 
@@ -554,6 +594,22 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		AudioServer::get_singleton()->set_playback_highshelf_params(playback, linear_attenuation, attenuation_filter_cutoff_hz);
+	}
+
+	// Headphone spatial cues, stereo output only. They are sent only when they change (so not at all while the setting is off).
+	uint64_t new_spatial_params = 0;
+	if (has_any_listener_in_range && GLOBAL_GET_CACHED(bool, "audio/general/headphone_spatial_audio") &&
+			AudioServer::get_singleton()->get_speaker_mode() == AuSE::SPEAKER_MODE_STEREO && cached_global_panning_strength > 0.0f) {
+		Vector2 spatial_delay;
+		Vector2 spatial_shadow_cut;
+		_calc_spatial_cues(spatial_local_pos, panning_strength, spatial_delay, spatial_shadow_cut);
+		new_spatial_params = AudioServer::pack_spatial_params(spatial_delay, spatial_shadow_cut);
+	}
+	if (new_spatial_params != spatial_params) {
+		spatial_params = new_spatial_params;
+		for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
+			AudioServer::get_singleton()->set_playback_spatial_params(playback, spatial_params);
+		}
 	}
 
 	bus_volumes.clear();

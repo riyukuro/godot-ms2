@@ -497,6 +497,11 @@ bool OS::has_feature(const String &p_feature) {
 		return true;
 	}
 
+	// Marker of audio/general/headphone_spatial_audio: a project can check that the mixer applies the setting.
+	if (p_feature == "headphone_spatial_audio") {
+		return true;
+	}
+
 #ifdef DEBUG_ENABLED
 	if (p_feature == "debug") {
 		return true;

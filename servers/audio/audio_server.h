@@ -123,6 +123,12 @@ private:
 		AudioFrame volume[AuSC::MAX_BUSES_PER_PLAYBACK][AuSC::MAX_CHANNELS_PER_BUS];
 	};
 
+	// Delay line length per ear for the headphone spatial cues; holds the largest interaural delay at 192 kHz.
+	static constexpr uint32_t SPATIAL_RING_SIZE = 256;
+	// Fixed-point units of the packed spatial cues: the delay in 0.1 us steps (up to 6.5 ms), the cut in 1/65535 steps.
+	static constexpr float SPATIAL_DELAY_UNITS_PER_SECOND = 1.0e7f;
+	static constexpr float SPATIAL_CUT_UNITS = 65535.0f;
+
 	struct AudioStreamPlaybackListNode {
 		// The state machine for audio stream playbacks is as follows:
 		// 1. The playback is created and added to the playback list in the playing state.
@@ -157,6 +163,18 @@ private:
 		AudioStreamPlaybackBusDetails *prev_bus_details = nullptr;
 		// The next few samples are stored here so we have some time to fade audio out if it ends abruptly at the beginning of the next mix.
 		AudioFrame lookahead[AuSC::LOOKAHEAD_BUFFER_SIZE];
+		// Headphone spatial cue targets (see pack_spatial_params), written on the main thread as one value so both ears and both
+		// cues always change together. 0 = off.
+		SafeNumeric<uint64_t> spatial_params;
+		// Audio thread only. The cues ramp from the previous values to the targets across each mix block.
+		bool spatial_started = false; // The playback has mixed a block.
+		bool spatial_active = false;
+		uint32_t spatial_write = 0;
+		float spatial_prev_delay[2] = {};
+		float spatial_prev_cut[2] = {};
+		float spatial_x1[2] = {};
+		float spatial_y1[2] = {};
+		float spatial_ring[2][SPATIAL_RING_SIZE];
 	};
 
 	SafeList<AudioStreamPlaybackListNode *> playback_list;
@@ -185,6 +203,7 @@ private:
 	void init_channels_and_buffers();
 
 	void _mix_step();
+	void _mix_step_spatial(AudioStreamPlaybackListNode *p_playback, AudioFrame *p_buf, float p_mix_rate);
 	void _mix_step_for_channel(AudioFrame *p_out_buf, AudioFrame *p_source_buf, AudioFrame p_vol_start, AudioFrame p_vol_final, float p_attenuation_filter_cutoff_hz, float p_highshelf_gain, AudioFilterSW::Processor *p_processor_l, AudioFilterSW::Processor *p_processor_r);
 
 	// Should only be called on the main thread.
@@ -289,7 +308,8 @@ public:
 	// Convenience method.
 	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volume_db_vector, float p_start_time = 0, float p_pitch_scale = 1, bool p_paused = false);
 	// Expose all parameters.
-	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time = 0, float p_pitch_scale = 1, float p_highshelf_gain = 0, float p_attenuation_cutoff_hz = 0, bool p_paused = false);
+	// p_spatial_params: headphone spatial cues the playback starts with (pack_spatial_params), so its first block has them.
+	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time = 0, float p_pitch_scale = 1, float p_highshelf_gain = 0, float p_attenuation_cutoff_hz = 0, bool p_paused = false, uint64_t p_spatial_params = 0);
 	void stop_playback_stream(Ref<AudioStreamPlayback> p_playback);
 
 	void set_playback_bus_exclusive(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volumes);
@@ -298,6 +318,10 @@ public:
 	void set_playback_pitch_scale(Ref<AudioStreamPlayback> p_playback, float p_pitch_scale);
 	void set_playback_paused(Ref<AudioStreamPlayback> p_playback, bool p_paused);
 	void set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_attenuation_cutoff_hz);
+	// Headphone spatial cues, applied in stereo output only. Packs the per-ear (x = left, y = right) interaural delay in seconds
+	// and head-shadow cut (0 = flat, 1 = high frequencies fully removed) as four 16-bit fixed-point values; flat packs to 0 (off).
+	static uint64_t pack_spatial_params(const Vector2 &p_delay, const Vector2 &p_shadow_cut);
+	void set_playback_spatial_params(Ref<AudioStreamPlayback> p_playback, uint64_t p_spatial_params);
 
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);

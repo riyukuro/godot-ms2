@@ -170,6 +170,8 @@ void AudioServer::_mix_step() {
 		ci->callback(ci->userdata);
 	}
 
+	const float spatial_mix_rate = get_mix_rate();
+
 	// Main mixing loop for audio streams.
 	// The basic idea here is to copy the samples returned by the AudioStreamPlayback's mix function into the audio buffers,
 	//  while always maintaining a lookahead buffer of size AuSC::LOOKAHEAD_BUFFER_SIZE to allow fade-outs for sudden stoppages.
@@ -222,6 +224,11 @@ void AudioServer::_mix_step() {
 			for (int i = 0; i < AuSC::LOOKAHEAD_BUFFER_SIZE; i++) {
 				playback->lookahead[i] = buf[buffer_size + i];
 			}
+		}
+
+		// Headphone spatial cues act on the playback's own signal, so every bus send hears the same ears. Stereo output only.
+		if (channel_count == 1) {
+			_mix_step_spatial(playback, buf, spatial_mix_rate);
 		}
 
 		// Get the bus details for this playback. This contains information about which buses the playback is assigned to and the volume of the playback on each bus.
@@ -452,6 +459,121 @@ void AudioServer::_mix_step() {
 
 	mix_frames += buffer_size;
 	to_mix = buffer_size;
+}
+
+// Spherical-head model (Brown and Duda 1998): the far ear hears the source later (the interaural time difference) and through
+// a one-pole, one-zero head-shadow shelf H(s) = (2w0 + a s) / (2w0 + s), w0 = c / head radius, whose high-frequency gain is a.
+// The delay is a linear-interpolated fractional delay line. Both cues ramp linearly from the previous block's values to the
+// current targets, so moving sources and a turning camera do not click. With all targets at zero the playback is not touched.
+void AudioServer::_mix_step_spatial(AudioStreamPlaybackListNode *p_playback, AudioFrame *p_buf, float p_mix_rate) {
+	static constexpr float HEAD_RADIUS = 0.0875f; // Metres.
+	static constexpr float SPEED_OF_SOUND = 343.0f; // Metres per second.
+	static constexpr uint32_t RING_MASK = SPATIAL_RING_SIZE - 1;
+	static_assert((SPATIAL_RING_SIZE & RING_MASK) == 0, "SPATIAL_RING_SIZE must be a power of two.");
+	static constexpr float MAX_DELAY_FRAMES = float(SPATIAL_RING_SIZE - 2);
+	// Largest delay change per frame: 2% (a short pitch bend at most when a source jumps across the head).
+	static constexpr float MAX_DELAY_SLEW = 0.02f;
+
+	const bool first_block = !p_playback->spatial_started;
+	p_playback->spatial_started = true;
+	const uint64_t params = p_playback->spatial_params.get();
+	if (!p_playback->spatial_active && params == 0) {
+		return;
+	}
+
+	float target_delay[2];
+	float target_cut[2];
+	for (int ear = 0; ear < 2; ear++) {
+		target_delay[ear] = MIN(float(uint16_t(params >> (16 * ear))) * (p_mix_rate / SPATIAL_DELAY_UNITS_PER_SECOND), MAX_DELAY_FRAMES);
+		target_cut[ear] = float(uint16_t(params >> (32 + 16 * ear))) * (1.0f / SPATIAL_CUT_UNITS);
+	}
+
+	if (!p_playback->spatial_active) {
+		p_playback->spatial_active = true;
+		p_playback->spatial_write = 0;
+		memset(p_playback->spatial_ring, 0, sizeof(p_playback->spatial_ring));
+		for (int ear = 0; ear < 2; ear++) {
+			p_playback->spatial_x1[ear] = 0.0f;
+			p_playback->spatial_y1[ear] = 0.0f;
+			if (first_block) {
+				// A new sound starts with its full cues: the silent delay line before its first frame is just a later onset in the far ear.
+				p_playback->spatial_prev_delay[ear] = target_delay[ear];
+				p_playback->spatial_prev_cut[ear] = target_cut[ear];
+			} else {
+				// Switched on during the sound: ramp in from flat. The frame before this block is this block's first frame, so the
+				// short delays at the start of the ramp read no step to zero.
+				p_playback->spatial_prev_delay[ear] = 0.0f;
+				p_playback->spatial_prev_cut[ear] = 0.0f;
+				p_playback->spatial_ring[ear][RING_MASK] = ear == 0 ? p_buf[0].left : p_buf[0].right;
+			}
+		}
+	}
+
+	const float frames = float(buffer_size);
+	const float max_delay_step = MAX_DELAY_SLEW * frames;
+	// Bilinear transform of the shelf with K = 2 fs: b0 = c0 + a ck, b1 = c0 - a ck, a1 constant.
+	const float two_w0 = 2.0f * SPEED_OF_SOUND / HEAD_RADIUS;
+	const float k = 2.0f * p_mix_rate;
+	const float c0 = two_w0 / (two_w0 + k);
+	const float ck = k / (two_w0 + k);
+	const float a1 = (two_w0 - k) / (two_w0 + k);
+	const uint32_t write = p_playback->spatial_write;
+
+	bool reached_flat = true;
+	for (int ear = 0; ear < 2; ear++) {
+		const float delay_from = p_playback->spatial_prev_delay[ear];
+		const float delay_to = CLAMP(target_delay[ear], delay_from - max_delay_step, delay_from + max_delay_step);
+		const float cut_from = p_playback->spatial_prev_cut[ear];
+		const float cut_to = target_cut[ear];
+		const bool delay_on = delay_from != 0.0f || delay_to != 0.0f;
+		const bool shadow_on = cut_from != 0.0f || cut_to != 0.0f;
+		const float delay_step = (delay_to - delay_from) / frames;
+		const float cut_step = (cut_to - cut_from) / frames;
+
+		float *ring = p_playback->spatial_ring[ear];
+		float x1 = p_playback->spatial_x1[ear];
+		float y1 = p_playback->spatial_y1[ear];
+		float delay = delay_from;
+		float cut = cut_from;
+		for (uint32_t i = 0; i < buffer_size; i++) {
+			float &sample = ear == 0 ? p_buf[i].left : p_buf[i].right;
+			float x = sample;
+			ring[(write + i) & RING_MASK] = x;
+			if (delay_on) {
+				delay += delay_step;
+				const uint32_t whole = uint32_t(delay);
+				const float frac = delay - float(whole);
+				const float a = ring[(write + i - whole) & RING_MASK];
+				const float b = ring[(write + i - whole - 1) & RING_MASK];
+				x = a + frac * (b - a);
+			}
+			if (shadow_on) {
+				cut += cut_step;
+				const float alpha = 1.0f - cut;
+				const float y = (c0 + alpha * ck) * x + (c0 - alpha * ck) * x1 - a1 * y1;
+				x1 = x;
+				y1 = y;
+				x = y;
+			} else {
+				x1 = x;
+				y1 = x;
+			}
+			sample = x;
+		}
+		p_playback->spatial_x1[ear] = x1;
+		p_playback->spatial_y1[ear] = y1;
+		p_playback->spatial_prev_delay[ear] = delay_to;
+		p_playback->spatial_prev_cut[ear] = cut_to;
+		if (delay_to != 0.0f || cut_to != 0.0f) {
+			reached_flat = false;
+		}
+	}
+	p_playback->spatial_write = write + buffer_size;
+
+	// Once both ears are flat again the playback goes back to the untouched path.
+	if (reached_flat) {
+		p_playback->spatial_active = false;
+	}
 }
 
 void AudioServer::_mix_step_for_channel(AudioFrame *p_out_buf, AudioFrame *p_source_buf, AudioFrame p_vol_start, AudioFrame p_vol_final, float p_attenuation_filter_cutoff_hz, float p_highshelf_gain, AudioFilterSW::Processor *p_processor_l, AudioFilterSW::Processor *p_processor_r) {
@@ -1050,7 +1172,7 @@ void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, con
 	start_playback_stream(p_playback, map, p_start_time, p_pitch_scale, 0, 0, p_paused);
 }
 
-void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time, float p_pitch_scale, float p_highshelf_gain, float p_attenuation_cutoff_hz, bool p_paused) {
+void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time, float p_pitch_scale, float p_highshelf_gain, float p_attenuation_cutoff_hz, bool p_paused, uint64_t p_spatial_params) {
 	ERR_FAIL_COND(p_playback.is_null());
 
 	AudioStreamPlaybackListNode *playback_node = new AudioStreamPlaybackListNode();
@@ -1079,6 +1201,7 @@ void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, con
 	playback_node->pitch_scale.set(p_pitch_scale);
 	playback_node->highshelf_gain.set(p_highshelf_gain);
 	playback_node->attenuation_filter_cutoff_hz.set(p_attenuation_cutoff_hz);
+	playback_node->spatial_params.set(p_spatial_params);
 
 	memset(playback_node->prev_bus_details->volume, 0, sizeof(playback_node->prev_bus_details->volume));
 
@@ -1246,6 +1369,27 @@ void AudioServer::set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playb
 
 	playback_node->attenuation_filter_cutoff_hz.set(p_attenuation_cutoff_hz);
 	playback_node->highshelf_gain.set(p_gain);
+}
+
+uint64_t AudioServer::pack_spatial_params(const Vector2 &p_delay, const Vector2 &p_shadow_cut) {
+	const auto fixed = [](real_t p_value, float p_units) {
+		// Rounded to the nearest step and clamped to 16 bits; negative and NaN values pack to 0, so flat cues pack to 0.
+		const float units = Math::round(float(p_value) * p_units);
+		return units > 0.0f ? uint64_t(MIN(units, 65535.0f)) : uint64_t(0);
+	};
+	return fixed(p_delay.x, SPATIAL_DELAY_UNITS_PER_SECOND) | (fixed(p_delay.y, SPATIAL_DELAY_UNITS_PER_SECOND) << 16) |
+			(fixed(p_shadow_cut.x, SPATIAL_CUT_UNITS) << 32) | (fixed(p_shadow_cut.y, SPATIAL_CUT_UNITS) << 48);
+}
+
+void AudioServer::set_playback_spatial_params(Ref<AudioStreamPlayback> p_playback, uint64_t p_spatial_params) {
+	ERR_FAIL_COND(p_playback.is_null());
+
+	AudioStreamPlaybackListNode *playback_node = _find_playback_list_node(p_playback);
+	if (!playback_node) {
+		return;
+	}
+
+	playback_node->spatial_params.set(p_spatial_params);
 }
 
 bool AudioServer::is_playback_active(Ref<AudioStreamPlayback> p_playback) {

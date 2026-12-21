@@ -481,6 +481,9 @@
 			The base strength of the panning effect for all [AudioStreamPlayer3D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer3D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
 			The default value of [code]0.5[/code] is tuned for headphones which means that the opposite side channel goes no lower than 50% of the volume of the nearside channel. You may find that you can set this value higher for speakers to have the same effect since both ears can hear from each speaker.
 		</member>
+		<member name="audio/general/headphone_spatial_audio" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes add headphone cues from a spherical head model when the output is stereo: the ear facing away from the source hears it up to about 0.66 ms later and with its high frequencies cut (head shadow). Both cues scale with [member AudioStreamPlayer3D.panning_strength] and change smoothly as the source or listener moves. Sources straight ahead, behind, above or below are unchanged. Can be changed at runtime. An engine build that has this setting reports the [code]headphone_spatial_audio[/code] feature tag (see [method OS.has_feature]).
+		</member>
 		<member name="audio/general/default_playback_type" type="int" setter="" getter="" default="0" experimental="" keywords="stream, sample">
 			Specifies the default playback type of the platform.
 			The default value is set to [b]Stream[/b], as most platforms have no issues mixing streams.
