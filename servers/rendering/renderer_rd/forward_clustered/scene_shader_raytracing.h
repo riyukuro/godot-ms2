@@ -174,6 +174,9 @@ public:
 		return result;
 	}
 
+	// A driver can trace rays without knowing reordering: its shaders must then not name a hit object.
+	static uint32_t ser_flag(bool p_setting, bool p_supported) { return p_setting && p_supported ? RT_FLAG_SER_ENABLED : RT_FLAG_NONE; }
+
 	// Build the full packed rt_flags from pathtracing environment settings.
 	// `p_environment` may be invalid (RT active with no pathtracing environment).
 	static uint32_t compute_rt_flags(RID p_environment, bool p_fog_enabled, bool p_volumetric_fog_enabled);

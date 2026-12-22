@@ -772,9 +772,7 @@ uint32_t SceneShaderRaytracing::compute_rt_flags(RID p_environment, bool p_fog_e
 		flags |= RT_FLAG_DECALS_ENABLED;
 	}
 
-	if (GLOBAL_GET("rendering/pathtracing/use_shader_execution_reordering")) {
-		flags |= RT_FLAG_SER_ENABLED;
-	}
+	flags |= ser_flag(GLOBAL_GET("rendering/pathtracing/use_shader_execution_reordering"), RD::get_singleton()->has_feature(RD::SUPPORTS_RAYTRACING_INVOCATION_REORDER));
 
 	return rt_flags_pack(flags, sample_count, max_bounces);
 }

@@ -413,6 +413,12 @@ TEST_CASE("[RenderRaytracing] Material buffer uniform sizes match the shader com
 	CHECK(SceneShaderRaytracing::material_buffer_uniform_size(uniform) == 4);
 }
 
+TEST_CASE("[RenderRaytracing] Execution reordering needs both the setting and the driver") {
+	CHECK(SceneShaderRaytracing::ser_flag(true, true) == SceneShaderRaytracing::RT_FLAG_SER_ENABLED);
+	CHECK(SceneShaderRaytracing::ser_flag(true, false) == SceneShaderRaytracing::RT_FLAG_NONE);
+	CHECK(SceneShaderRaytracing::ser_flag(false, true) == SceneShaderRaytracing::RT_FLAG_NONE);
+}
+
 TEST_CASE("[RenderRaytracing] Shadow renderers only apply while shadows are enabled and visible") {
 	constexpr RSE::ShadowRenderer RASTER = RSE::SHADOW_RENDERER_RASTERIZER;
 	constexpr RSE::ShadowRenderer PT = RSE::SHADOW_RENDERER_PATH_TRACER;
