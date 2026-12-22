@@ -899,6 +899,11 @@ Error RenderingDevice::_tlas_batch_add(RID p_tlas, Span<AccelerationStructureIns
 	return OK;
 }
 
+bool RenderingDevice::blas_is_unbuilt(RID p_blas) {
+	const AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
+	return blas != nullptr && blas->type == RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL && blas->invalidated;
+}
+
 // Records BLAS builds, BLAS refits and then TLAS builds as one untracked command, behind a full barrier: the builds wait
 // for every command recorded before them. Nothing tracks what they build, so the caller orders the commands using it
 // with untracked_barrier(). The structures don't reference each other either, so rebuilding a BLAS doesn't invalidate

@@ -3675,7 +3675,23 @@ Error RenderRaytracing::build_acceleration_structures(RTViewportState *p_state, 
 	};
 
 	// The batch waits for the captures and merges writing its inputs; _render_scene() orders its readers after it.
-	const Error err = RD::get_singleton()->acceleration_structure_build_batch(p_dirty_blas_list, p_dirty_blas_update_list, tlas_builds);
+	const LocalVector<RID> *builds = &p_dirty_blas_list;
+	const auto is_unbuilt = [](RID p_blas) { return RD::get_singleton()->blas_is_unbuilt(p_blas); };
+	if (!unbuilt_blas_list.is_empty()) {
+		rt_add_unbuilt_blases(unbuilt_blas_list, p_dirty_blas_list, p_dirty_blas_update_list, is_unbuilt, blas_build_scratch);
+		builds = &blas_build_scratch;
+		unbuilt_blas_list.clear();
+	}
+	const Error err = RD::get_singleton()->acceleration_structure_build_batch(*builds, p_dirty_blas_update_list, tlas_builds);
+	if (err != OK) {
+		for (const LocalVector<RID> *list : { builds, &p_dirty_blas_update_list }) {
+			for (const RID &blas : *list) {
+				if (is_unbuilt(blas)) {
+					unbuilt_blas_list.push_back(blas);
+				}
+			}
+		}
+	}
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Acceleration structure build failed; skipping path tracing for this frame.");
 	return OK;
 }

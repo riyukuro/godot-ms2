@@ -291,6 +291,18 @@ inline RT_MaterialData rt_material_data_default() {
 	return d;
 }
 
+// r_builds: p_dirty, then those of p_unbuilt that are still unbuilt and in neither list of this frame (a BLAS may be in a
+// batch only once). p_is_unbuilt(RID).
+template <typename IsUnbuilt>
+void rt_add_unbuilt_blases(const LocalVector<RID> &p_unbuilt, const LocalVector<RID> &p_dirty, const LocalVector<RID> &p_dirty_updates, IsUnbuilt p_is_unbuilt, LocalVector<RID> &r_builds) {
+	r_builds = p_dirty;
+	for (const RID &blas : p_unbuilt) {
+		if (p_is_unbuilt(blas) && !r_builds.has(blas) && !p_dirty_updates.has(blas)) {
+			r_builds.push_back(blas);
+		}
+	}
+}
+
 // Low bits of RT_GeometryData::material_index holding the RTMaterialTable index.
 static constexpr uint32_t RT_MATERIAL_INDEX_MASK = (1u << RT_MaterialData::TEXTURE_INDEX_BITS) - 1;
 
@@ -1493,6 +1505,10 @@ class RenderRaytracing {
 	void _prepare_tlas(RID &r_tlas, uint32_t &r_max_instances, const RTInstanceArrays &p_instances, const String &p_name, LocalVector<RD::AccelerationStructureInstance> &r_instances);
 	// Prepares and builds r_tlas on its own, tracked by RD.
 	Error _build_one_tlas(RID &r_tlas, uint32_t &r_max_instances, const RTInstanceArrays &p_instances, const String &p_name);
+	// BLASes whose build failed. The caches queue a BLAS once, when they make it, so it is built again from here; until
+	// then every TLAS that references it fails.
+	LocalVector<RID> unbuilt_blas_list;
+	LocalVector<RID> blas_build_scratch;
 	// Builds the dirty BLASes and both TLASes in one batch, behind a full barrier. Nothing may read them before the
 	// next untracked_barrier(). On error the TLASes are invalidated and must not be traced this frame.
 	Error build_acceleration_structures(RTViewportState *p_state, const LocalVector<RID> &p_dirty_blas_list, const LocalVector<RID> &p_dirty_blas_update_list);

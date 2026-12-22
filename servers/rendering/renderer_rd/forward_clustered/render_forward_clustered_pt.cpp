@@ -309,10 +309,12 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 
 	RD::get_singleton()->draw_command_end_label();
 
-	if ((rt_state && raytracing->is_frame_incomplete()) || raytracing->shader->is_pipeline_unavailable()) {
+	if ((rt_available && (!rt_state || raytracing->is_frame_incomplete())) || raytracing->shader->is_pipeline_unavailable()) {
 		// Most of the view still waits on its hit groups (first use on a cold pipeline cache): tracing it would draw an
 		// empty or sky-only frame. Rasterize this frame instead; the compile carries on and tracing resumes once ready.
 		// The cull skipped positional shadows for the path tracer, so this frame has directional shadows only.
+		// Same when the acceleration structures could not be built (no rt_state: out of video memory, say): with nothing
+		// to trace the opaque scene would be missing. Their builds are tried again with the next frame.
 		// Same when the driver could not build the ray tracing pipeline at all (pathtracing_is_used is false from the
 		// next frame on).
 		if (rb_data.is_valid()) {

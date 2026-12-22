@@ -455,6 +455,25 @@ TEST_CASE("[RenderRaytracing] A failed pipeline rebuild runs again, less often e
 	CHECK(SceneShaderRaytracing::rebuild_retry_delay(1000) == 3840);
 }
 
+TEST_CASE("[RenderRaytracing] A BLAS whose build failed is built again, once per batch") {
+	const RID built = RID::from_uint64(1), dirty = RID::from_uint64(2), refit = RID::from_uint64(3), waiting = RID::from_uint64(4);
+	LocalVector<RID> unbuilt;
+	for (const RID &blas : { built, dirty, refit, waiting }) {
+		unbuilt.push_back(blas);
+	}
+	LocalVector<RID> dirty_list;
+	dirty_list.push_back(dirty);
+	LocalVector<RID> refit_list;
+	refit_list.push_back(refit);
+
+	LocalVector<RID> builds;
+	builds.push_back(built); // Left over from the last frame.
+	rt_add_unbuilt_blases(unbuilt, dirty_list, refit_list, [&](RID p_blas) { return p_blas != built; }, builds);
+	REQUIRE(builds.size() == 2);
+	CHECK(builds[0] == dirty);
+	CHECK(builds[1] == waiting);
+}
+
 TEST_CASE("[RenderRaytracing] A freed bindless texture slot stays free and is listed once") {
 	const RID white = RID::from_uint64(1), kept = RID::from_uint64(2), gone = RID::from_uint64(3);
 	BindlessBlock::TextureTable table;

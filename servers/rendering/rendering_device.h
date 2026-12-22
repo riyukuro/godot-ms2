@@ -1483,6 +1483,9 @@ public:
 		Span<AccelerationStructureInstance> instances;
 	};
 
+	// True for a BLAS that exists and was never built: its builds failed, or none ran yet.
+	bool blas_is_unbuilt(RID p_blas);
+
 	Error acceleration_structure_build_batch(Span<RID> p_blas_builds, Span<RID> p_blas_refits, Span<TLASBuild> p_tlas_builds);
 
 	struct AccelerationStructureScratchUsage {
