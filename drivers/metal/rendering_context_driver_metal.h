@@ -90,6 +90,8 @@ public:
 	public:
 		uint32_t width = 0;
 		uint32_t height = 0;
+		// Size of the drawables: the width and height above at the last resize().
+		Size2i drawable_size;
 		DisplayServerEnums::VSyncMode vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
 		double present_minimum_duration = 0.0;
 		MTL::PixelFormat pixel_format = MTL::PixelFormatBGRA8Unorm;

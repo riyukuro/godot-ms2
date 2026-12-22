@@ -1014,9 +1014,6 @@ Error RenderingDeviceDriverMetal::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	swap_chain->data_format = new_data_format;
 	swap_chain->color_space = new_color_space;
 
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
-
 	return OK;
 }
 
@@ -1037,6 +1034,13 @@ RDD::FramebufferID RenderingDeviceDriverMetal::swap_chain_acquire_framebuffer(Co
 RDD::RenderPassID RenderingDeviceDriverMetal::swap_chain_get_render_pass(SwapChainID p_swap_chain) {
 	const SwapChain *swap_chain = (const SwapChain *)(p_swap_chain.id);
 	return swap_chain->render_pass;
+}
+
+Size2i RenderingDeviceDriverMetal::swap_chain_get_size(SwapChainID p_swap_chain) {
+	DEV_ASSERT(p_swap_chain.id != 0);
+
+	const SwapChain *swap_chain = (const SwapChain *)(p_swap_chain.id);
+	return ((const RenderingContextDriverMetal::Surface *)(swap_chain->surface))->drawable_size;
 }
 
 RDD::DataFormat RenderingDeviceDriverMetal::swap_chain_get_format(SwapChainID p_swap_chain) {

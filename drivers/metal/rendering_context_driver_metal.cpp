@@ -169,12 +169,15 @@ public:
 	}
 
 	Error resize(uint32_t p_desired_framebuffer_count, RDD::DataFormat &r_format, RDD::ColorSpace &r_color_space) override final {
-		if (width == 0 || height == 0) {
+		// The main thread can change the size of the surface during this function, so read it once.
+		const Size2i new_size(width, height);
+		if (new_size.width == 0 || new_size.height == 0) {
 			// Very likely the window is minimized, don't create a swap chain.
 			return ERR_SKIP;
 		}
 
-		CGSize drawableSize = CGSizeMake(width, height);
+		drawable_size = new_size;
+		CGSize drawableSize = CGSizeMake(new_size.width, new_size.height);
 		CGSize current = layer->drawableSize();
 		if (!CGSizeEqualToSize(current, drawableSize)) {
 			layer->setDrawableSize(drawableSize);
@@ -236,7 +239,7 @@ public:
 		count++;
 
 		MDFrameBufferLayer &frame_buffer = frame_buffers[rear];
-		frame_buffer.size = Size2i(width, height);
+		frame_buffer.size = drawable_size;
 		frame_buffer.reset();
 
 		return RDD::FramebufferID(&frame_buffer);
@@ -325,12 +328,15 @@ public:
 	}
 
 	Error resize(uint32_t p_desired_framebuffer_count, RDD::DataFormat &r_format, RDD::ColorSpace &r_color_space) override {
-		if (width == 0 || height == 0) {
+		// The main thread can change the size of the surface during this function, so read it once.
+		const Size2i new_size(width, height);
+		if (new_size.width == 0 || new_size.height == 0) {
 			// Very likely the window is minimized, don't create a swap chain.
 			return ERR_SKIP;
 		}
 
-		CGSize drawableSize = CGSizeMake(width, height);
+		drawable_size = new_size;
+		CGSize drawableSize = CGSizeMake(new_size.width, new_size.height);
 		CGSize current = layer->drawableSize();
 		if (!CGSizeEqualToSize(current, drawableSize)) {
 			layer->setDrawableSize(drawableSize);
@@ -373,8 +379,8 @@ public:
 		MDFrameBufferTexture &frame_buffer = frame_buffers[rear];
 
 		MTL::Texture *texture = textures[rear];
-		if (texture == nullptr || texture->width() != width || texture->height() != height || texture->pixelFormat() != pixel_format) {
-			MTL::TextureDescriptor *texture_descriptor = MTL::TextureDescriptor::texture2DDescriptor(get_pixel_format(), width, height, false);
+		if (texture == nullptr || Size2i(texture->width(), texture->height()) != drawable_size || texture->pixelFormat() != pixel_format) {
+			MTL::TextureDescriptor *texture_descriptor = MTL::TextureDescriptor::texture2DDescriptor(get_pixel_format(), drawable_size.width, drawable_size.height, false);
 			texture_descriptor->setUsage(MTL::TextureUsageRenderTarget);
 			texture_descriptor->setHazardTrackingMode(MTL::HazardTrackingModeUntracked);
 			texture_descriptor->setStorageMode(MTL::StorageModePrivate);
@@ -385,7 +391,7 @@ public:
 			textures[rear] = texture;
 		}
 
-		frame_buffer.size = Size2i(width, height);
+		frame_buffer.size = drawable_size;
 		uint64_t now = OS::get_singleton()->get_ticks_usec();
 		if (now >= target_time) {
 			target_time = now + 1'000'000; // 1 second into the future.
@@ -458,7 +464,8 @@ public:
 	}
 
 	Error resize(uint32_t p_desired_framebuffer_count, RDD::DataFormat &r_format, RDD::ColorSpace &r_color_space) override final {
-		// Compositor Services owns the swap chain; just report the format so the engine can initialize.
+		// Compositor Services owns the swap chain; just report the size and the format so the engine can initialize.
+		drawable_size = Size2i(width, height);
 		r_format = RDD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		r_color_space = RDD::COLOR_SPACE_REC709_LINEAR;
 		return OK;

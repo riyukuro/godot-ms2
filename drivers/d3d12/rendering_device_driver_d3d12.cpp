@@ -2857,6 +2857,7 @@ void RenderingDeviceDriverD3D12::_swap_chain_release_buffers(SwapChain *p_swap_c
 	}
 
 	p_swap_chain->framebuffers.clear();
+	p_swap_chain->size = Size2i();
 }
 
 RDD::RenderPassID RenderingDeviceDriverD3D12::_swap_chain_create_render_pass(RDD::DataFormat p_format) {
@@ -2907,7 +2908,11 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	CommandQueueInfo *command_queue = (CommandQueueInfo *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	RenderingContextDriverD3D12::Surface *surface = (RenderingContextDriverD3D12::Surface *)(swap_chain->surface);
-	if (surface->width == 0 || surface->height == 0) {
+
+	// The main thread can change the size of the surface during this function, so read it once.
+	const UINT width = surface->width;
+	const UINT height = surface->height;
+	if (width == 0 || height == 0) {
 		// Very likely the window is minimized, don't create a swap chain.
 		return ERR_SKIP;
 	}
@@ -2961,7 +2966,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	DXGI_SWAP_CHAIN_DESC1 swap_chain_desc = {};
 	if (swap_chain->d3d_swap_chain != nullptr) {
 		_swap_chain_release_buffers(swap_chain);
-		res = swap_chain->d3d_swap_chain->ResizeBuffers(p_desired_framebuffer_count, surface->width, surface->height, DXGI_FORMAT_UNKNOWN, creation_flags);
+		res = swap_chain->d3d_swap_chain->ResizeBuffers(p_desired_framebuffer_count, width, height, DXGI_FORMAT_UNKNOWN, creation_flags);
 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_UNAVAILABLE);
 	} else {
 		DEV_ASSERT(swap_chain->render_pass.id == 0);
@@ -2982,8 +2987,8 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 			swap_chain_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 			has_comp_alpha[(uint64_t)p_cmd_queue.id] = false;
 		}
-		swap_chain_desc.Width = surface->width;
-		swap_chain_desc.Height = surface->height;
+		swap_chain_desc.Width = width;
+		swap_chain_desc.Height = height;
 
 		ComPtr<IDXGISwapChain1> swap_chain_1;
 		if (create_for_composition) {
@@ -3054,9 +3059,6 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
 	ERR_FAIL_COND_V(swap_chain_desc.BufferCount == 0, ERR_CANT_CREATE);
 
-	surface->width = swap_chain_desc.Width;
-	surface->height = swap_chain_desc.Height;
-
 	swap_chain->creation_flags = creation_flags;
 	swap_chain->sync_interval = sync_interval;
 	swap_chain->present_flags = present_flags;
@@ -3099,8 +3101,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		swap_chain->framebuffers.push_back(framebuffer);
 	}
 
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
+	swap_chain->size = Size2i(swap_chain_desc.Width, swap_chain_desc.Height);
 
 	return OK;
 }
@@ -3122,6 +3123,13 @@ RDD::FramebufferID RenderingDeviceDriverD3D12::swap_chain_acquire_framebuffer(Co
 RDD::RenderPassID RenderingDeviceDriverD3D12::swap_chain_get_render_pass(SwapChainID p_swap_chain) {
 	const SwapChain *swap_chain = (const SwapChain *)(p_swap_chain.id);
 	return swap_chain->render_pass;
+}
+
+Size2i RenderingDeviceDriverD3D12::swap_chain_get_size(SwapChainID p_swap_chain) {
+	DEV_ASSERT(p_swap_chain.id != 0);
+
+	const SwapChain *swap_chain = (const SwapChain *)(p_swap_chain.id);
+	return swap_chain->size;
 }
 
 RDD::DataFormat RenderingDeviceDriverD3D12::swap_chain_get_format(SwapChainID p_swap_chain) {
