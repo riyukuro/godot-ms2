@@ -84,6 +84,7 @@ mono_assembly_name_get_name_fn mono_assembly_name_get_name = nullptr;
 mono_assembly_name_get_culture_fn mono_assembly_name_get_culture = nullptr;
 mono_image_open_from_data_with_name_fn mono_image_open_from_data_with_name = nullptr;
 mono_assembly_load_from_full_fn mono_assembly_load_from_full = nullptr;
+mono_threads_enter_gc_safe_region_unbalanced_fn mono_threads_enter_gc_safe_region_unbalanced = nullptr;
 #endif
 #endif
 
@@ -354,6 +355,10 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_assembly_load_from_full", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_assembly_load_from_full = (mono_assembly_load_from_full_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_threads_enter_gc_safe_region_unbalanced", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_threads_enter_gc_safe_region_unbalanced = (mono_threads_enter_gc_safe_region_unbalanced_fn)symbol;
 #endif
 
 	return (coreclr_initialize &&
@@ -603,6 +608,17 @@ godot_plugins_initialize_fn initialize_coreclr_and_godot_plugins(bool &r_runtime
 			"InitializeFromGameProject",
 			(void **)&godot_plugins_initialize);
 	ERR_FAIL_NULL_V_MSG(godot_plugins_initialize, nullptr, ".NET: Failed to get GodotPlugins initialization function pointer");
+
+#ifdef ANDROID_ENABLED
+	// Mono leaves the thread that starts it marked as running managed code. A garbage collection waits for every such
+	// thread, also while this one sleeps in engine code: when it sleeps until the render thread is done, and the render
+	// thread collects or waits for a collection, neither goes on. From here on this thread runs engine code, and each call
+	// into C# marks and unmarks it by itself, as for every other thread.
+	if (mono_threads_enter_gc_safe_region_unbalanced != nullptr) {
+		void *stackdata = nullptr;
+		mono_threads_enter_gc_safe_region_unbalanced(&stackdata);
+	}
+#endif
 
 	return godot_plugins_initialize;
 }

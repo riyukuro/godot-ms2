@@ -35,4 +35,6 @@ typedef MonoAssembly *(*mono_assembly_load_from_full_fn)(
 		/*out*/ MonoImageOpenStatus *status,
 		mono_bool refonly);
 
+typedef void *(*mono_threads_enter_gc_safe_region_unbalanced_fn)(void **stackdata);
+
 #endif // _MONO_DELEGATES_H_
