@@ -505,11 +505,31 @@ private:
 		VkShaderStageFlags vk_push_constant_stages = 0;
 		TightLocalVector<VkPipelineShaderStageCreateInfo> vk_stages_create_info;
 		TightLocalVector<VkDescriptorSetLayout> vk_descriptor_set_layouts;
-		TightLocalVector<respv::Shader> respv_stage_shaders;
+		// The compressed code of the stages, only for a shader with specialization constants: re-spirv parses a stage again
+		// when a pipeline is made (see _respv_shader_get). Its parsed form is many times the size of the code.
+		Ref<RenderingShaderContainer> respv_container;
 		TightLocalVector<Vector<uint8_t>> spirv_stage_bytes;
 		TightLocalVector<uint64_t> original_stage_size;
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
 	};
+
+	// The stages re-spirv parsed last, for the next pipelines of the same shader. Pipelines are created on several threads.
+	struct RespvCacheEntry {
+		const ShaderInfo *shader_info = nullptr;
+		uint32_t stage = 0;
+		uint64_t size = 0;
+		uint64_t last_use = 0;
+		std::shared_ptr<const respv::Shader> shader;
+	};
+
+	Mutex respv_cache_mutex;
+	LocalVector<RespvCacheEntry> respv_cache;
+	uint64_t respv_cache_size = 0;
+	uint64_t respv_cache_use = 0;
+
+	static bool _shader_stage_decode(const RenderingShaderContainer *p_shader_container, uint32_t p_stage, PackedByteArray &r_decompressed_code, PackedByteArray &r_spirv, String &r_error);
+	std::shared_ptr<const respv::Shader> _respv_shader_get(const ShaderInfo *p_shader_info, uint32_t p_stage);
+	void _respv_cache_remove(const ShaderInfo *p_shader_info);
 
 public:
 	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) override final;
