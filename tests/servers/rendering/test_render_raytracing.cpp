@@ -419,6 +419,42 @@ TEST_CASE("[RenderRaytracing] Execution reordering needs both the setting and th
 	CHECK(SceneShaderRaytracing::ser_flag(false, true) == SceneShaderRaytracing::RT_FLAG_NONE);
 }
 
+TEST_CASE("[RenderRaytracing] A material whose hit group failed to compile uses the default one") {
+	SceneShaderRaytracing::HitGroupSlot slot;
+	slot.state = SceneShaderRaytracing::HGState::Ready;
+	CHECK(slot.resolve(7) == 7);
+	slot.state = SceneShaderRaytracing::HGState::Failed;
+	CHECK(slot.resolve(7) == 0);
+}
+
+TEST_CASE("[RenderRaytracing] A failed pipeline rebuild runs again, less often each time") {
+	SceneShaderRaytracing::PipelineBundle bundle;
+	bundle.last_used = 100;
+	CHECK_FALSE(bundle.wants_rebuild());
+
+	bundle.rebuild_failed(100);
+	CHECK_FALSE(bundle.wants_rebuild());
+	bundle.last_used = 159;
+	CHECK_FALSE(bundle.wants_rebuild());
+	bundle.last_used = 160;
+	CHECK(bundle.wants_rebuild());
+
+	bundle.rebuild_failed(160);
+	bundle.last_used = 279;
+	CHECK_FALSE(bundle.wants_rebuild());
+	bundle.last_used = 280;
+	CHECK(bundle.wants_rebuild());
+
+	bundle.dirty = false;
+	bundle.rebuild_succeeded();
+	CHECK_FALSE(bundle.wants_rebuild());
+	bundle.dirty = true;
+	CHECK(bundle.wants_rebuild());
+
+	CHECK(SceneShaderRaytracing::rebuild_retry_delay(7) == 3840);
+	CHECK(SceneShaderRaytracing::rebuild_retry_delay(1000) == 3840);
+}
+
 TEST_CASE("[RenderRaytracing] A freed bindless texture slot stays free and is listed once") {
 	const RID white = RID::from_uint64(1), kept = RID::from_uint64(2), gone = RID::from_uint64(3);
 	BindlessBlock::TextureTable table;

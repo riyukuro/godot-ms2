@@ -541,7 +541,7 @@ uint32_t SceneShaderRaytracing::_register_slot(uint32_t /*p_shader_id*/, RID p_m
 
 	HashMap<SourceHash128, uint32_t, SourceHash128Hasher>::Iterator it = source_hash_to_slot.find(hash);
 	if (it != source_hash_to_slot.end()) {
-		return it->value;
+		return hit_group_slots[it->value].resolve(it->value);
 	}
 
 	// New slot: preprocess here; heavy compile is on worker.
@@ -583,6 +583,7 @@ uint32_t SceneShaderRaytracing::_register_slot(uint32_t /*p_shader_id*/, RID p_m
 		PipelineBundle &bundle = kv.value;
 		_bundle_resize_for_slots(bundle);
 		bundle.dirty = true;
+		bundle.retry_after = 0; // Something new to build: do not wait for the next try of a failed rebuild.
 	}
 
 	return slot_index;
@@ -709,7 +710,8 @@ bool SceneShaderRaytracing::is_compiling() {
 	}
 	for (const KeyValue<uint32_t, PipelineBundle> &kv : pipeline_bundles) {
 		// A variant no view traces is not rebuilt (_start_next_build_if_idle), so it is not waited on either.
-		if (kv.value.dirty && kv.value.last_used > 0) {
+		// Nor is one whose last rebuild failed, until its next try.
+		if (kv.value.wants_rebuild()) {
 			return true;
 		}
 	}
@@ -1615,6 +1617,7 @@ void SceneShaderRaytracing::_finalize_pipeline_build(PipelineBuildTask *p_task) 
 	if (p_task->failed) {
 		WARN_PRINT(vformat("RT: pipeline rebuild failed for variant 0x%x: %s",
 				p_task->rt_flags, p_task->error));
+		bundle.rebuild_failed(use_serial);
 		return;
 	}
 
@@ -1633,6 +1636,10 @@ void SceneShaderRaytracing::_finalize_pipeline_build(PipelineBuildTask *p_task) 
 			bundle.per_hg_states[i] = HGState::Ready;
 		} else if (si.needs_compile) {
 			bundle.per_hg_states[i] = HGState::Failed;
+			// The same source fails in every variant. Materials look their slot up again and get the default one, like
+			// after a failed preprocess; left on this slot, their surfaces would wait for it for ever.
+			hit_group_slots[i].state = HGState::Failed;
+			ready_version++;
 		}
 	}
 
@@ -1643,6 +1650,7 @@ void SceneShaderRaytracing::_finalize_pipeline_build(PipelineBuildTask *p_task) 
 	if (new_sbt.is_null()) {
 		WARN_PRINT(vformat("RT: hit_sbt_create failed for variant 0x%x.", p_task->rt_flags));
 		RD::get_singleton()->free_rid(p_task->new_pipeline);
+		bundle.rebuild_failed(use_serial);
 		return;
 	}
 	RD::get_singleton()->set_resource_name(new_sbt, String("RT Hit SBT [flags=") + itos(p_task->rt_flags) + "]");
@@ -1652,6 +1660,7 @@ void SceneShaderRaytracing::_finalize_pipeline_build(PipelineBuildTask *p_task) 
 		WARN_PRINT(vformat("RT: hit_sbt_range_alloc failed for variant 0x%x.", p_task->rt_flags));
 		RD::get_singleton()->free_rid(new_sbt);
 		RD::get_singleton()->free_rid(p_task->new_pipeline);
+		bundle.rebuild_failed(use_serial);
 		return;
 	}
 
@@ -1674,6 +1683,7 @@ void SceneShaderRaytracing::_finalize_pipeline_build(PipelineBuildTask *p_task) 
 	bundle.hit_sbt = new_sbt;
 	bundle.live_hg_count = n;
 	bundle.live_ready_mask = p_task->new_ready_mask;
+	bundle.rebuild_succeeded();
 	ready_version++;
 }
 
@@ -1690,7 +1700,7 @@ void SceneShaderRaytracing::_start_next_build_if_idle() {
 	// traces (the default one made at init) would hold the lane while the visible one waits.
 	KeyValue<uint32_t, PipelineBundle> *next = nullptr;
 	for (KeyValue<uint32_t, PipelineBundle> &kv : pipeline_bundles) {
-		if (kv.value.dirty && kv.value.initial_pipeline_built && kv.value.last_used > 0 && (!next || kv.value.last_used > next->value.last_used)) {
+		if (kv.value.initial_pipeline_built && kv.value.wants_rebuild() && (!next || kv.value.last_used > next->value.last_used)) {
 			next = &kv;
 		}
 	}

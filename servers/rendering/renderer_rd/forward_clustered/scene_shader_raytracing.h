@@ -489,7 +489,7 @@ public:
 		Empty,
 		Pending, // Preprocessed; SPIR-V compile not done for this bundle yet.
 		Ready, // Per-HG RID valid; next rebuild will publish.
-		Failed, // Permanent compile failure for this slot in this bundle.
+		Failed, // Permanent compile failure: materials of this slot use the default hit group.
 	};
 
 	// Append-only by source hash. Index 0 = default HG.
@@ -497,6 +497,9 @@ public:
 		SourceHash128 source_hash;
 		HGState state = HGState::Empty;
 		CustomShaderEntry entry;
+
+		// The slot a material with this source traces with: its own, or the default one once the source failed.
+		uint32_t resolve(uint32_t p_index) const { return state == HGState::Failed ? 0 : p_index; }
 	};
 
 	LocalVector<HitGroupSlot> hit_group_slots;
@@ -519,7 +522,26 @@ public:
 		bool dirty = false;
 		bool initial_pipeline_built = false;
 		uint64_t last_used = 0; // use_serial when a view last traced with it; 0 = never (no hit group rebuild).
+		uint32_t rebuild_failures = 0; // In a row.
+		uint64_t retry_after = 0; // A failed rebuild runs again once last_used gets here.
+
+		bool wants_rebuild() const { return dirty && last_used > 0 && last_used >= retry_after; }
+
+		// The rebuild left the old pipeline in place: try again later, less often each time.
+		void rebuild_failed(uint64_t p_use_serial) {
+			dirty = true;
+			retry_after = p_use_serial + rebuild_retry_delay(++rebuild_failures);
+		}
+
+		void rebuild_succeeded() {
+			rebuild_failures = 0;
+			retry_after = 0;
+		}
 	};
+
+	// Traced views to wait after p_failures failed rebuilds in a row: 60, doubling up to 3840.
+	static uint32_t rebuild_retry_delay(uint32_t p_failures) { return 60u << MIN(MAX(p_failures, 1u) - 1u, 6u); }
+
 	uint64_t use_serial = 0;
 
 	HashMap<uint32_t, PipelineBundle> pipeline_bundles;
