@@ -588,11 +588,20 @@ bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<Bin
 		case RUNLEVEL_NORMAL: {
 		} break;
 		case RUNLEVEL_PRE_EXIT_LANGUAGES: {
-			if (!p_thread_data->pre_exited_languages) {
-				if (!task_queue.first() && !low_priority_task_queue.first()) {
+			if (!task_queue.first() && !low_priority_task_queue.first()) {
+				if (!p_thread_data->pre_exited_languages) {
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
 					control_cond_var.notify_all();
+				}
+				// A thread that woke for this runlevel while low priority tasks were still waiting for
+				// a slot did not count itself as idle, and went back to sleep because there was nothing
+				// for it in the task queue. Nobody else wakes it once those tasks are done.
+				for (ThreadData &th : threads) {
+					if (!th.pre_exited_languages) {
+						th.cond_var.notify_one();
+						th.signaled = true;
+					}
 				}
 			}
 		} break;
