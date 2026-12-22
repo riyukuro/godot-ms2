@@ -948,11 +948,13 @@ bool ShaderRD::version_free(RID p_version) {
 			shader_versions_embedded_set.erase({ this, p_version });
 		}
 
-		version->mutex->lock();
+		// Keep the mutex pointer: once the slot is freed, a version_create() on another thread can reuse it.
+		Mutex *mutex = version->mutex;
+		mutex->lock();
 		_clear_version(version);
 		version_owner.free(p_version);
-		version->mutex->unlock();
-		memdelete(version->mutex);
+		mutex->unlock();
+		memdelete(mutex);
 	} else {
 		return false;
 	}
