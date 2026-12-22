@@ -419,6 +419,25 @@ TEST_CASE("[RenderRaytracing] Execution reordering needs both the setting and th
 	CHECK(SceneShaderRaytracing::ser_flag(false, true) == SceneShaderRaytracing::RT_FLAG_NONE);
 }
 
+TEST_CASE("[RenderRaytracing] A freed bindless texture slot stays free and is listed once") {
+	const RID white = RID::from_uint64(1), kept = RID::from_uint64(2), gone = RID::from_uint64(3);
+	BindlessBlock::TextureTable table;
+	table.default_texture = white;
+	table.textures.push_back(white);
+	table.textures.push_back(gone);
+	table.textures.push_back(kept);
+
+	const auto is_valid = [&](RID p_texture) { return p_texture != gone; };
+	for (int pass = 0; pass < 3; pass++) {
+		table.scrub(is_valid);
+		CHECK(table.texture_to_index[white] == 0);
+		CHECK(table.texture_to_index[kept] == 2);
+		CHECK_FALSE(table.texture_to_index.has(gone));
+		CHECK(table.free_indices_count == 1);
+		CHECK(table.free_indices[0] == 1);
+	}
+}
+
 TEST_CASE("[RenderRaytracing] Shadow renderers only apply while shadows are enabled and visible") {
 	constexpr RSE::ShadowRenderer RASTER = RSE::SHADOW_RENDERER_RASTERIZER;
 	constexpr RSE::ShadowRenderer PT = RSE::SHADOW_RENDERER_PATH_TRACER;

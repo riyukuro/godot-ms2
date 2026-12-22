@@ -76,7 +76,6 @@ public:
 	void clear();
 	~BindlessBlock();
 
-private:
 	struct TextureTable {
 		LocalVector<RID> textures;
 		HashMap<RID, uint32_t> texture_to_index;
@@ -84,14 +83,40 @@ private:
 		uint32_t free_indices_count = 0; // logical top to avoid resize of free_indices array
 		uint32_t max_textures = 0;
 		RID default_texture;
+
+		// Rebuilds texture_to_index and frees the slots of textures that are gone. p_is_valid(RID): the texture still exists.
+		template <typename IsValid>
+		void scrub(IsValid p_is_valid) {
+			texture_to_index.clear();
+			texture_to_index[default_texture] = 0;
+
+			for (uint32_t i = 1; i < textures.size(); i++) {
+				if (textures[i] == default_texture) {
+					// Freed by an earlier scrub and still on the freelist. The default is valid: mapping it to this slot
+					// would hand the slot out twice, once as the default and once to the next texture that takes it.
+					continue;
+				}
+				if (p_is_valid(textures[i])) {
+					texture_to_index[textures[i]] = i;
+					continue;
+				}
+				textures[i] = default_texture;
+				if (free_indices_count < free_indices.size()) {
+					free_indices[free_indices_count] = i;
+				} else {
+					free_indices.push_back(i);
+				}
+				++free_indices_count;
+			}
+		}
 	};
 
+private:
 	RenderingDevice *rd = nullptr;
 	TextureTable tables[TABLE_MAX];
 	RID uniform_set;
 	bool needs_refinalize = false;
 	uint64_t version = 0;
 
-	void _scrub(TextureTable &r_table);
 	void _append_table(Vector<RD::Uniform> &r_uniforms, Table p_table, uint32_t p_binding) const;
 };

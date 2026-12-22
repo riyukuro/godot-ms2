@@ -53,25 +53,6 @@ void BindlessBlock::initialize(RenderingDevice *p_rd) {
 	}
 }
 
-void BindlessBlock::_scrub(TextureTable &r_table) {
-	r_table.texture_to_index.clear();
-	r_table.texture_to_index[r_table.default_texture] = 0;
-
-	for (uint32_t i = 1; i < r_table.textures.size(); i++) {
-		if (!rd->texture_is_valid(r_table.textures[i])) {
-			r_table.textures[i] = r_table.default_texture;
-			if (r_table.free_indices_count < r_table.free_indices.size()) {
-				r_table.free_indices[r_table.free_indices_count] = i;
-			} else {
-				r_table.free_indices.push_back(i);
-			}
-			++r_table.free_indices_count;
-		} else {
-			r_table.texture_to_index[r_table.textures[i]] = i;
-		}
-	}
-}
-
 void BindlessBlock::begin_frame() {
 	if (!is_initialized()) {
 		return;
@@ -87,7 +68,7 @@ void BindlessBlock::begin_frame() {
 	uniform_set = RID();
 
 	for (uint32_t t = 0; t < TABLE_MAX; t++) {
-		_scrub(tables[t]);
+		tables[t].scrub([this](RID p_texture) { return rd->texture_is_valid(p_texture); });
 	}
 
 	needs_refinalize = true;
