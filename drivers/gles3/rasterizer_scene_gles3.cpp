@@ -1356,6 +1356,10 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			}
 			inst->depth = p_render_data->cam_transform.origin.distance_to(center) - inst->sorting_offset;
 		}
+		if (unlikely(!Math::is_finite(inst->depth))) {
+			// The sorts below read past the start of the list when a depth is NaN, as NaN compares false with everything.
+			inst->depth = 0;
+		}
 		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
 
 		uint32_t flags = inst->base_flags; //fill flags if appropriate
@@ -1898,7 +1902,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				}
 
 				scene_state.omni_light_sort[r_omni_light_count].instance = li;
-				scene_state.omni_light_sort[r_omni_light_count].depth = distance;
+				scene_state.omni_light_sort[r_omni_light_count].depth = likely(Math::is_finite(distance)) ? distance : 0; // A NaN breaks the sort.
 				r_omni_light_count++;
 			} break;
 			case RSE::LIGHT_SPOT: {
@@ -1921,7 +1925,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				}
 
 				scene_state.spot_light_sort[r_spot_light_count].instance = li;
-				scene_state.spot_light_sort[r_spot_light_count].depth = distance;
+				scene_state.spot_light_sort[r_spot_light_count].depth = likely(Math::is_finite(distance)) ? distance : 0; // A NaN breaks the sort.
 				r_spot_light_count++;
 			} break;
 			case RSE::LIGHT_AREA: {
@@ -1944,7 +1948,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				}
 
 				scene_state.area_light_sort[r_area_light_count].instance = li;
-				scene_state.area_light_sort[r_area_light_count].depth = distance;
+				scene_state.area_light_sort[r_area_light_count].depth = likely(Math::is_finite(distance)) ? distance : 0; // A NaN breaks the sort.
 				r_area_light_count++;
 			} break;
 		}

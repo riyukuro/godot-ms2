@@ -3121,7 +3121,8 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 
 		decal_sort[decal_count].decal_instance = decal_instance;
 		decal_sort[decal_count].decal = decal;
-		decal_sort[decal_count].depth = distance - decal_instance->sorting_offset;
+		const real_t depth = distance - decal_instance->sorting_offset;
+		decal_sort[decal_count].depth = likely(Math::is_finite(depth)) ? depth : 0; // A NaN breaks the sort.
 		decal_count++;
 	}
 

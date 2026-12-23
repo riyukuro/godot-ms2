@@ -922,7 +922,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 				omni_light_sort[omni_light_count].light_instance = light_instance;
 				omni_light_sort[omni_light_count].light = light;
-				omni_light_sort[omni_light_count].depth = distance;
+				omni_light_sort[omni_light_count].depth = likely(Math::is_finite(distance)) ? distance : 0; // A NaN breaks the sort.
 				omni_light_count++;
 			} break;
 			case RSE::LIGHT_SPOT: {
@@ -947,7 +947,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 				spot_light_sort[spot_light_count].light_instance = light_instance;
 				spot_light_sort[spot_light_count].light = light;
-				spot_light_sort[spot_light_count].depth = distance;
+				spot_light_sort[spot_light_count].depth = likely(Math::is_finite(distance)) ? distance : 0; // A NaN breaks the sort.
 				spot_light_count++;
 			} break;
 			case RSE::LIGHT_AREA: {
@@ -972,7 +972,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 				area_light_sort[area_light_count].light_instance = light_instance;
 				area_light_sort[area_light_count].light = light;
-				area_light_sort[area_light_count].depth = distance;
+				area_light_sort[area_light_count].depth = likely(Math::is_finite(distance)) ? distance : 0; // A NaN breaks the sort.
 				area_light_count++;
 			}
 		}
@@ -2016,7 +2016,7 @@ void LightStorage::update_reflection_probe_buffer(RenderDataRD *p_render_data, c
 		float probe_size = extents.length();
 
 		reflection_sort[reflection_count].probe_instance = rpi;
-		reflection_sort[reflection_count].size = -probe_size;
+		reflection_sort[reflection_count].size = likely(Math::is_finite(probe_size)) ? -probe_size : 0; // A NaN breaks the sort.
 		reflection_count++;
 	}
 

@@ -68,7 +68,9 @@ private:
 	struct ParticlesViewSort {
 		Vector3 z_dir;
 		bool operator()(const ParticleInstanceData3D &p_a, const ParticleInstanceData3D &p_b) const {
-			return z_dir.dot(Vector3(p_a.xform[3], p_a.xform[7], p_a.xform[11])) < z_dir.dot(Vector3(p_b.xform[3], p_b.xform[7], p_b.xform[11]));
+			const real_t a = z_dir.dot(Vector3(p_a.xform[3], p_a.xform[7], p_a.xform[11]));
+			const real_t b = z_dir.dot(Vector3(p_b.xform[3], p_b.xform[7], p_b.xform[11]));
+			return (likely(Math::is_finite(a)) ? a : 0) < (likely(Math::is_finite(b)) ? b : 0); // A NaN breaks the sort.
 		}
 	};
 

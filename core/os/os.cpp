@@ -491,6 +491,11 @@ bool OS::has_feature(const String &p_feature) {
 		return true;
 	}
 
+	// Marker of patch 0050: the renderer's sorts take no key that is not finite (a NaN sorting offset, transform or box).
+	if (p_feature == "finite_sort_keys") {
+		return true;
+	}
+
 	// Marker of the path tracer world unit scale (rendering/pathtracing/world_unit_scale): a project that sets its light
 	// energies for the scale can check that the tracer applies it.
 	if (p_feature == "pt_world_unit_scale") {

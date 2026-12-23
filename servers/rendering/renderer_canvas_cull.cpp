@@ -130,6 +130,9 @@ void RendererCanvasCull::_collect_ysort_children(RendererCanvasCull::Item *p_can
 
 				r_items[r_index] = child_items[i];
 				child_items[i]->ysort_xform = p_canvas_item->ysort_xform * child_xform;
+				if (unlikely(!Math::is_finite(child_items[i]->ysort_xform.columns[2].y))) {
+					child_items[i]->ysort_xform.columns[2].y = 0; // A NaN breaks the sort.
+				}
 				child_items[i]->material_owner = child_items[i]->use_parent_material ? p_material_owner : nullptr;
 				child_items[i]->ysort_modulate = p_modulate;
 				child_items[i]->ysort_index = r_index;

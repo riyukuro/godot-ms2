@@ -5638,6 +5638,9 @@ void RenderRaytracing::build_decal_volumes(RTViewportState *p_state, const Rende
 		candidate.score = over_budget
 				? _rt_decal_score(_rt_solid_angle(info.distance, info.radius), info.fade, (info.position - cam_xform.origin).dot(cam_forward), p_state->selected_decals.has(info.instance))
 				: 0.0f;
+		if (unlikely(!Math::is_finite(candidate.score))) {
+			candidate.score = 0.0f; // A NaN breaks the sort.
+		}
 	}
 	decal_sort_scratch.resize(MIN(decal_candidates.size(), budget));
 	_rt_select_decals(decal_candidates, budget, decal_sort_scratch);
@@ -5786,7 +5789,7 @@ uint32_t RenderRaytracing::gather_lights(const RenderDataRD *p_render_data, cons
 
 		LightScore ls_entry = {};
 		ls_entry.light_instance = light_instance;
-		ls_entry.score = score;
+		ls_entry.score = likely(Math::is_finite(score)) ? score : 0.0f; // A NaN breaks the sort.
 		ls_entry.distance_fade = distance_fade;
 		ls_entry.camera_distance = camera_distance;
 		positional_lights.push_back(ls_entry);
