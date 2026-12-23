@@ -13,6 +13,7 @@ from methods import redirect_emitter
 sources = []
 
 common_win = [
+    "crash_record_windows.cpp",
     "os_windows.cpp",
     "display_server_windows.cpp",
     "key_mapping_windows.cpp",

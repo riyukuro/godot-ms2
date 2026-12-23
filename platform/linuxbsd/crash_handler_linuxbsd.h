@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/string/ustring.h"
+
 class CrashHandler {
 	bool disabled;
 
@@ -37,6 +39,7 @@ public:
 	void initialize();
 
 	void disable();
+	void set_record_folder(const String &p_folder); // For the release build's record (crash_record_linuxbsd.h).
 	bool is_disabled() const { return disabled; }
 
 	CrashHandler();

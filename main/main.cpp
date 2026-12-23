@@ -2356,6 +2356,13 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		OS::get_singleton()->add_logger(memnew(RotatedFileLogger(base_path, max_files, timestamp_lines)));
 	}
 
+	if (!project_manager && !editor && GLOBAL_GET("debug/file_logging/enable_file_logging")) {
+		const String log_path = GLOBAL_GET("debug/file_logging/log_path");
+		const String folder = ProjectSettings::get_singleton()->globalize_path(log_path.get_base_dir());
+		DirAccess::make_dir_recursive_absolute(folder); // With --log-file, no log has made it.
+		OS::get_singleton()->set_crash_record_folder(folder);
+	}
+
 	if (main_args.is_empty() && String(GLOBAL_GET("application/run/main_scene")) == "") {
 #ifdef TOOLS_ENABLED
 		if (!editor && !project_manager) {

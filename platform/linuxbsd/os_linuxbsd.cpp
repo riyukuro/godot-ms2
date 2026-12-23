@@ -30,9 +30,12 @@
 
 #include "os_linuxbsd.h"
 
+#include "crash_record_linuxbsd.h"
+
 #include "core/io/certs_compressed.gen.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/os/thread.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
@@ -175,6 +178,9 @@ void OS_LinuxBSD::initialize() {
 	crash_handler.initialize();
 
 	OS_Unix::initialize_core();
+#ifdef CRASH_RECORD_ENABLED
+	Thread::_set_platform_thread_functions(CrashRecord::thread_enter, CrashRecord::thread_exit);
+#endif
 
 	system_dir_desktop_cache = get_system_dir(SYSTEM_DIR_DESKTOP);
 }
@@ -1011,6 +1017,10 @@ void OS_LinuxBSD::disable_crash_handler() {
 
 bool OS_LinuxBSD::is_disable_crash_handler() const {
 	return crash_handler.is_disabled();
+}
+
+void OS_LinuxBSD::set_crash_record_folder(const String &p_folder) {
+	crash_handler.set_record_folder(p_folder);
 }
 
 static String get_mountpoint(const String &p_path) {

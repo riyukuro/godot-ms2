@@ -129,6 +129,7 @@ public:
 
 	virtual void disable_crash_handler() override;
 	virtual bool is_disable_crash_handler() const override;
+	virtual void set_crash_record_folder(const String &p_folder) override;
 
 	virtual Error move_to_trash(const String &p_path) override;
 

@@ -30,6 +30,8 @@
 
 #include "os_windows.h"
 
+#include "crash_record_windows.h"
+
 #include "display_server_windows.h"
 #include "lang_table.h"
 #include "windows_terminal_logger.h"
@@ -278,6 +280,9 @@ void OS_Windows::initialize() {
 
 #ifdef THREADS_ENABLED
 	init_thread_win();
+#ifdef CRASH_RECORD_ENABLED
+	Thread::_set_platform_thread_functions(CrashRecord::thread_enter, nullptr);
+#endif
 #endif
 
 	FileAccess::make_default<FileAccessWindows>(FileAccess::ACCESS_RESOURCES);
@@ -2612,6 +2617,10 @@ void OS_Windows::disable_crash_handler() {
 
 bool OS_Windows::is_disable_crash_handler() const {
 	return crash_handler.is_disabled();
+}
+
+void OS_Windows::set_crash_record_folder(const String &p_folder) {
+	crash_handler.set_record_folder(p_folder);
 }
 
 Error OS_Windows::move_to_trash(const String &p_path) {

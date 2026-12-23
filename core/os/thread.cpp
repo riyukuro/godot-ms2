@@ -48,6 +48,11 @@ void Thread::_set_platform_functions(const PlatformFunctions &p_functions) {
 	platform_functions = p_functions;
 }
 
+void Thread::_set_platform_thread_functions(void (*p_init)(), void (*p_term)()) {
+	platform_functions.init = p_init;
+	platform_functions.term = p_term;
+}
+
 #ifdef THREADS_ENABLED
 void Thread::callback(ID p_caller_id, const Settings &p_settings, Callback p_callback, void *p_userdata) {
 	Thread::caller_id = p_caller_id;

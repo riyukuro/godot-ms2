@@ -116,6 +116,7 @@ private:
 
 public:
 	static void _set_platform_functions(const PlatformFunctions &p_functions);
+	static void _set_platform_thread_functions(void (*p_init)(), void (*p_term)());
 
 	_FORCE_INLINE_ static void yield() { std::this_thread::yield(); }
 
@@ -184,6 +185,7 @@ private:
 
 public:
 	static void _set_platform_functions(const PlatformFunctions &p_functions);
+	static void _set_platform_thread_functions(void (*p_init)(), void (*p_term)());
 
 	_FORCE_INLINE_ ID get_id() const { return 0; }
 	_FORCE_INLINE_ static ID get_caller_id() { return MAIN_ID; }

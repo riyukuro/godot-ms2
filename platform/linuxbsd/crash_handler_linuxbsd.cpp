@@ -30,6 +30,8 @@
 
 #include "crash_handler_linuxbsd.h"
 
+#include "crash_record_linuxbsd.h"
+
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/object/script_language.h"
@@ -41,6 +43,10 @@
 
 #ifndef DEBUG_ENABLED
 #undef CRASH_HANDLER_ENABLED
+#endif
+
+#ifdef CRASH_RECORD_ENABLED
+#include <cstdio>
 #endif
 
 #ifdef CRASH_HANDLER_ENABLED
@@ -382,7 +388,9 @@ CrashHandler::CrashHandler() {
 }
 
 CrashHandler::~CrashHandler() {
+#ifndef CRASH_RECORD_ENABLED // The record needs nothing of the engine, so it covers what runs after this too.
 	disable();
+#endif
 }
 
 void CrashHandler::disable() {
@@ -395,6 +403,9 @@ void CrashHandler::disable() {
 	signal(SIGFPE, SIG_DFL);
 	signal(SIGILL, SIG_DFL);
 #endif
+#ifdef CRASH_RECORD_ENABLED
+	CrashRecord::disable();
+#endif
 
 	disabled = true;
 }
@@ -404,5 +415,16 @@ void CrashHandler::initialize() {
 	signal(SIGSEGV, handle_crash);
 	signal(SIGFPE, handle_crash);
 	signal(SIGILL, handle_crash);
+#endif
+#ifdef CRASH_RECORD_ENABLED
+	static char version[256]; // The handler cannot build it.
+	snprintf(version, sizeof(version), "%s %s", GODOT_VERSION_FULL_NAME, GODOT_VERSION_HASH);
+	CrashRecord::initialize(version);
+#endif
+}
+
+void CrashHandler::set_record_folder(const String &p_folder) {
+#ifdef CRASH_RECORD_ENABLED
+	CrashRecord::set_folder(p_folder.utf8().get_data());
 #endif
 }

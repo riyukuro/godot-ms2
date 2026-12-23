@@ -42,6 +42,8 @@ extern DWORD CrashHandlerException(EXCEPTION_POINTERS *ep);
 
 #endif
 
+#include "core/string/ustring.h"
+
 class CrashHandler {
 	bool disabled;
 
@@ -49,6 +51,7 @@ public:
 	void initialize();
 
 	void disable();
+	void set_record_folder(const String &p_folder); // For the release build's record (crash_record_windows.h).
 	bool is_disabled() const { return disabled; }
 
 	CrashHandler();

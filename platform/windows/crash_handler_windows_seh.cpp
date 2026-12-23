@@ -30,12 +30,16 @@
 
 #include "crash_handler_windows.h"
 
+#include "crash_record_windows.h"
+
 #include "core/config/project_settings.h"
 #include "core/object/script_language.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "core/version.h"
+
+#include <cstdio>
 
 #ifdef CRASH_HANDLER_EXCEPTION
 
@@ -265,6 +269,9 @@ CrashHandler::CrashHandler() {
 }
 
 CrashHandler::~CrashHandler() {
+#ifndef CRASH_RECORD_ENABLED // The record needs nothing of the engine, so it covers what runs after this too.
+	disable();
+#endif
 }
 
 void CrashHandler::disable() {
@@ -272,8 +279,23 @@ void CrashHandler::disable() {
 		return;
 	}
 
+#ifdef CRASH_RECORD_ENABLED
+	CrashRecord::disable();
+#endif
+
 	disabled = true;
 }
 
 void CrashHandler::initialize() {
+#ifdef CRASH_RECORD_ENABLED
+	static char version[256]; // The handler cannot build it.
+	snprintf(version, sizeof(version), "%s %s", GODOT_VERSION_FULL_NAME, GODOT_VERSION_HASH);
+	CrashRecord::initialize(version);
+#endif
+}
+
+void CrashHandler::set_record_folder(const String &p_folder) {
+#ifdef CRASH_RECORD_ENABLED
+	CrashRecord::set_folder((LPCWSTR)p_folder.replace_char('/', '\\').utf16().get_data());
+#endif
 }

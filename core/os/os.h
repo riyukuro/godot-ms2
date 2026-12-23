@@ -305,6 +305,7 @@ public:
 
 	virtual void disable_crash_handler() {}
 	virtual bool is_disable_crash_handler() const { return false; }
+	virtual void set_crash_record_folder(const String &p_folder) {} // Where a release build notes a crash.
 	virtual void initialize_debugging() {}
 
 	virtual uint64_t get_static_memory_usage() const;
