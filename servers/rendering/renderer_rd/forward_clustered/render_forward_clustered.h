@@ -701,6 +701,7 @@ protected:
 		virtual void _mark_dirty() override;
 
 		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
+		virtual void set_layer_mask(uint32_t p_layer_mask) override;
 		virtual void reset_motion_vectors() override;
 		virtual void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override;
 		virtual void set_lightmap_capture(const Color *p_sh9) override;
@@ -751,6 +752,7 @@ protected:
 		bool uses_transparent = false;
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
+		uint32_t layers = 1;
 	};
 
 	struct GlobalPipelineData {
@@ -777,6 +779,11 @@ protected:
 
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
+
+	// With saturate_each_blend: the layers seen by viewports that draw the transparent list in their own color format
+	// (viewport_set_saturate_each_blend off), drawn yet or not. Only surfaces on these get transparent pipelines for that format.
+	uint32_t unsaturated_alpha_layers_compiled = 0;
+	uint32_t unsaturated_alpha_layers_required = 0;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
@@ -989,6 +996,7 @@ public:
 	/* PIPELINES */
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+	virtual void add_unsaturated_alpha_layers(uint32_t p_layers) override { unsaturated_alpha_layers_required |= p_layers; }
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
 
 	/* SHADER LIBRARY */

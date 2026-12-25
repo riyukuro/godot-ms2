@@ -5174,10 +5174,13 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 
 				// View count is assumed to be 2 as the configuration is dependent on the viewport. It's likely a safe assumption for stereo rendering.
 				uint32_t view_count = multiview ? 2 : 1;
-				pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
-				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+				const bool alpha_in_8_bit = alpha && !multiview && saturate_each_blend;
+				if (!alpha_in_8_bit || (p_surface.layers & unsaturated_alpha_layers_required) != 0) {
+					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
+					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+				}
 
-				if (alpha && !multiview && saturate_each_blend) {
+				if (alpha_in_8_bit) {
 					// The transparent list in the 8-bit target.
 					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(RD::DATA_FORMAT_R8G8B8A8_UNORM, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
@@ -5297,6 +5300,7 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.uses_transparent = uses_alpha_pass || uses_fade;
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
+	surface.layers = p_surface_cache->owner->layer_mask;
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 	_mesh_generate_extra_pipelines_for_surface_cache(p_surface_cache);
 }
@@ -5310,7 +5314,7 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 }
 
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
-	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
+	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key || unsaturated_alpha_layers_required != unsaturated_alpha_layers_compiled) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
 			_mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required);
@@ -5322,6 +5326,7 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 		}
 
 		global_pipeline_data_compiled.key = global_pipeline_data_required.key;
+		unsaturated_alpha_layers_compiled = unsaturated_alpha_layers_required;
 	} else {
 		// Compile pipelines only for the dirty list.
 		if (!geometry_surface_compilation_dirty_list.first()) {
@@ -5400,6 +5405,22 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(con
 	}
 
 	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
+}
+
+void RenderForwardClustered::GeometryInstanceForwardClustered::set_layer_mask(uint32_t p_layer_mask) {
+	RenderForwardClustered *renderer = RenderForwardClustered::get_singleton();
+	const uint32_t alpha_layers = renderer->saturate_each_blend ? renderer->unsaturated_alpha_layers_required : 0;
+	const bool compile = (p_layer_mask & alpha_layers) != 0 && (layer_mask & alpha_layers) == 0;
+	RenderGeometryInstanceBase::set_layer_mask(p_layer_mask);
+
+	if (compile) {
+		// Now seen by a viewport that draws transparent surfaces into its own format: they had no pipelines for it so far.
+		for (GeometryInstanceSurfaceDataCache *surf = surface_caches; surf; surf = surf->next) {
+			if (surf->compilation_all_element.in_list() && !surf->compilation_dirty_element.in_list()) {
+				renderer->geometry_surface_compilation_dirty_list.add(&surf->compilation_dirty_element);
+			}
+		}
+	}
 }
 
 void RenderForwardClustered::GeometryInstanceForwardClustered::reset_motion_vectors() {

@@ -206,6 +206,13 @@ void RendererSceneCull::camera_set_cull_mask(RID p_camera, uint32_t p_layers) {
 	camera->visible_layers = p_layers;
 }
 
+void RendererSceneCull::camera_draws_unsaturated_alpha(RID p_camera) {
+	const Camera *camera = camera_owner.get_or_null(p_camera);
+	if (camera) {
+		scene_render->add_unsaturated_alpha_layers(camera->visible_layers);
+	}
+}
+
 void RendererSceneCull::camera_set_environment(RID p_camera, RID p_env) {
 	Camera *camera = camera_owner.get_or_null(p_camera);
 	ERR_FAIL_NULL(camera);

@@ -347,6 +347,9 @@ public:
 
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void set_time(double p_time, double p_step) = 0;
+	// Layers whose transparent surfaces are drawn by a viewport with viewport_set_saturate_each_blend off (only Forward+ reads it).
+	virtual void add_unsaturated_alpha_layers(uint32_t p_layers) {}
+
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;

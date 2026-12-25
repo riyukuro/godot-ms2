@@ -836,6 +836,11 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	for (int i = sorted_active_viewports.size() - 1; i >= 0; i--) { //to compute parent dependency, must go in reverse draw order
 		Viewport *vp = sorted_active_viewports[i];
 
+		if (!vp->saturate_each_blend && vp->camera.is_valid()) {
+			// Also while it is not drawn: the pipelines for its transparent surfaces are compiled with the others, not at its first frame.
+			RSG::scene->camera_draws_unsaturated_alpha(vp->camera);
+		}
+
 		if (vp->update_mode == RSE::VIEWPORT_UPDATE_DISABLED) {
 			continue;
 		}
