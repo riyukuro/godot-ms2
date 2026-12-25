@@ -1286,7 +1286,11 @@ public class GLSurfaceView extends SurfaceView implements SurfaceHolder.Callback
 	 */
 	static class GLThread extends Thread {
 		GLThread(WeakReference<GLSurfaceView> glSurfaceViewWeakRef) {
-			super();
+			// -- GODOT start --
+			// The whole game runs on this thread, C# included: the stack size of a desktop system's main thread
+			// instead of the 1 MB that Android gives when nothing is asked for.
+			super(null, null, "GLThread", 8L * 1024 * 1024);
+			// -- GODOT end --
 			mWidth = 0;
 			mHeight = 0;
 			mRequestRender = true;

@@ -41,9 +41,15 @@ import kotlin.concurrent.withLock
  *
  * The implementation is modeled after [android.opengl.GLSurfaceView]'s GLThread.
  */
-internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vkRenderer: VkRenderer) : Thread(TAG) {
+internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vkRenderer: VkRenderer) : Thread(null, null, TAG, STACK_SIZE) {
 	companion object {
 		private val TAG = VkThread::class.java.simpleName
+
+		/**
+		 * The whole game runs on this thread, C# included. Android gives a thread 1 MB of stack when nothing is
+		 * asked for, the main thread of a desktop system has 8 MB.
+		 */
+		private const val STACK_SIZE = 8L * 1024 * 1024
 	}
 
 	/**
