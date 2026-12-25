@@ -85,6 +85,8 @@ mono_assembly_name_get_culture_fn mono_assembly_name_get_culture = nullptr;
 mono_image_open_from_data_with_name_fn mono_image_open_from_data_with_name = nullptr;
 mono_assembly_load_from_full_fn mono_assembly_load_from_full = nullptr;
 mono_threads_enter_gc_safe_region_unbalanced_fn mono_threads_enter_gc_safe_region_unbalanced = nullptr;
+mono_set_signal_chaining_fn mono_set_signal_chaining = nullptr;
+mono_set_crash_chaining_fn mono_set_crash_chaining = nullptr;
 #endif
 #endif
 
@@ -359,6 +361,14 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_threads_enter_gc_safe_region_unbalanced", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_threads_enter_gc_safe_region_unbalanced = (mono_threads_enter_gc_safe_region_unbalanced_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_set_signal_chaining", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_set_signal_chaining = (mono_set_signal_chaining_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_set_crash_chaining", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_set_crash_chaining = (mono_set_crash_chaining_fn)symbol;
 #endif
 
 	return (coreclr_initialize &&
@@ -590,6 +600,14 @@ godot_plugins_initialize_fn initialize_coreclr_and_godot_plugins(bool &r_runtime
 	// other platforms can find the assemblies with the default lookup.
 	if (mono_install_assembly_preload_hook != nullptr) {
 		mono_install_assembly_preload_hook(&load_assembly_from_pck, nullptr);
+	}
+
+	// Without this Mono answers a crash in native code with exit(-1): the app is gone without a word.
+	// Chained, the signal goes on to Android's own handler, which writes the stack to the log and a tombstone.
+	// It has to be set before the runtime starts, that is when Mono remembers the handlers it replaces.
+	if (mono_set_signal_chaining != nullptr && mono_set_crash_chaining != nullptr) {
+		mono_set_signal_chaining(true);
+		mono_set_crash_chaining(true);
 	}
 #endif
 

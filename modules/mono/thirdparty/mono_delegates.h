@@ -37,4 +37,8 @@ typedef MonoAssembly *(*mono_assembly_load_from_full_fn)(
 
 typedef void *(*mono_threads_enter_gc_safe_region_unbalanced_fn)(void **stackdata);
 
+typedef void (*mono_set_signal_chaining_fn)(mono_bool chain_signals);
+
+typedef void (*mono_set_crash_chaining_fn)(mono_bool chain_signals);
+
 #endif // _MONO_DELEGATES_H_
