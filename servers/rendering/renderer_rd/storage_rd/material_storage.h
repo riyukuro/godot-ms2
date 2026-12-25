@@ -130,6 +130,14 @@ public:
 		uint64_t global_textures_pass = 0;
 		HashMap<StringName, uint64_t> used_global_textures;
 
+		// The parameters set since the last update when nothing else asked for one, else null: only these are filled in again.
+		const LocalVector<StringName> *changed_params = nullptr;
+		uint32_t ubo_filled_size[2] = {}; // The size at which every parameter was filled in once.
+		uint32_t ubo_changed_from = 0; // The bytes of ubo_data that update_uniform_buffer changed.
+		uint32_t ubo_changed_to = 0;
+
+		uint32_t _fill_uniform(const StringName &p_name, const ShaderLanguage::ShaderNode::Uniform &p_uniform, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_use_linear_color, bool &r_uses_global_buffer);
+
 		//internally by update_parameters_uniform_set
 		Vector<uint8_t> ubo_data[2]; // 0: linear buffer; 1: sRGB buffer.
 		RID uniform_buffer[2]; // 0: linear buffer; 1: sRGB buffer.
@@ -322,6 +330,8 @@ private:
 		uint32_t shader_id = 0;
 		bool uniform_dirty = false;
 		bool texture_dirty = false;
+		bool all_uniforms_dirty = false; // Something else than changed_params needs the whole buffer.
+		LocalVector<StringName> changed_params;
 		HashMap<StringName, Variant> params;
 		int32_t priority = 0;
 		RID next_pass;
@@ -338,6 +348,7 @@ private:
 	MaterialDataRequestFunction material_data_request_func[SHADER_TYPE_MAX];
 	mutable RID_Owner<Material, true> material_owner;
 	Material *get_material(RID p_rid) { return material_owner.get_or_null(p_rid); }
+	void _material_queue_param(Material *p_material, const StringName &p_param);
 
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
