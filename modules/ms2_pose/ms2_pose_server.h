@@ -65,9 +65,26 @@ public:
 		void (*model_free)(MS2PoseServer *server, ms2pose::Model *model);
 	};
 
+	// Bodies with palette entries of their own: a player's, one table for each thing it wears, one after another. The meshes keep
+	// the numbers of their own table, so one mesh serves every body that wears it, and each instance says where its table starts.
+	// Such a body's place is counted in blocks of BODY_BLOCK texels and BODY_ROWS rows (the shader's bake_width and bake_block_rows).
+	static constexpr int BODY_BLOCK = 16;
+	static constexpr int BODY_ROWS = 1024;
+	struct BodyApi {
+		int32_t version;
+		int32_t block, rows; // BODY_BLOCK, BODY_ROWS
+		// As slot_add, with a copy of `entries`. The table that starts at entry n (a multiple of BODY_BLOCK / 2) has the clip value
+		// *code + n / (BODY_BLOCK / 2) * BODY_ROWS * 4. slot_free gives it back.
+		int32_t (*slot_add)(MS2PoseServer *server, ms2pose::Model *model, const ms2pose::EntryDesc *entries, int32_t entry_count, float *code);
+	};
+
 private:
+	struct Entries {
+		LocalVector<ms2pose::EntryDesc> list;
+	};
 	struct Job {
 		ms2pose::State state;
+		const Entries *entries = nullptr; // null: the model's
 		int32_t offset = 0; // floats from the start of the row memory
 	};
 	struct Row {
@@ -79,7 +96,9 @@ private:
 	static inline MS2PoseServer *singleton = nullptr;
 
 	ServerApi api;
+	BodyApi body_api;
 	ms2pose::State *states = nullptr;
+	LocalVector<Entries *> entries; // by slot, null where the model's are used
 	double clock = 0;
 	int high = 0; // slots in use lie below this one
 	LocalVector<int> free_slots;
@@ -99,6 +118,7 @@ private:
 	int posed = 0, live = 0;
 	double last_eval_usec = 0;
 	LocalVector<ms2pose::Model *> dying;
+	LocalVector<Entries *> dying_entries;
 	ObjectID camera;
 
 	void _frame();
@@ -108,7 +128,9 @@ private:
 	bool _grow(int p_width, int p_rows);
 	static void _pose(void *p_self, uint32_t p_index);
 
+	int _place(ms2pose::Model *p_model, int p_width, int p_max_rows);
 	static int32_t _slot_add(MS2PoseServer *p_server, ms2pose::Model *p_model, float *r_code, int32_t *r_width);
+	static int32_t _body_add(MS2PoseServer *p_server, ms2pose::Model *p_model, const ms2pose::EntryDesc *p_entries, int32_t p_count, float *r_code);
 	static void _slot_free(MS2PoseServer *p_server, int32_t p_slot);
 	static void _model_free(MS2PoseServer *p_server, ms2pose::Model *p_model);
 
@@ -117,6 +139,7 @@ protected:
 
 public:
 	static int64_t get_api();
+	static int64_t get_body_api();
 	static Ref<Texture2D> get_texture();
 	static void set_camera(Camera3D *p_camera);
 	static PackedFloat64Array get_stats();

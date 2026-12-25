@@ -365,6 +365,7 @@ struct Model {
 };
 
 int entry_count(const Model *model) { return int(model->entries.size()); }
+int bone_count(const Model *model) { return int(model->bones.size()); }
 
 static Model *model_create(const BoneDesc *bones, int32_t bone_count, const char *names, const EntryDesc *entries, int32_t entry_count) {
 	Model *m = new Model;
@@ -622,11 +623,14 @@ static inline void entry_pose(const Pose &g, const EntryDesc &e, Pose &o) {
 	compose(g, bind, o);
 }
 
-static void palette(const State *s, double now, float *o) {
-	const Model *m = s->model;
-	Pose *g = scratch(2, m->bones.size());
+void palette_of(const State *s, double now, const EntryDesc *entries, int32_t entry_count, float *o) {
+	Pose *g = scratch(2, s->model->bones.size());
 	pose_bones(s, now, g);
-	for (const EntryDesc &e : m->entries) {
+	for (int32_t i = 0; i < entry_count; i++, o += 8) {
+		const EntryDesc &e = entries[i];
+		if (size_t(e.bone) >= s->model->bones.size()) { // -1: an unused place
+			continue;
+		}
 		Pose p;
 		entry_pose(g[e.bone], e, p);
 		bounded(p);
@@ -637,9 +641,10 @@ static void palette(const State *s, double now, float *o) {
 		o[5] = p.t[1];
 		o[6] = p.t[2];
 		o[7] = p.s * 0.5f + 0.5f;
-		o += 8;
 	}
 }
+
+static void palette(const State *s, double now, float *o) { palette_of(s, now, s->model->entries.data(), int32_t(s->model->entries.size()), o); }
 
 static void clip_bounds(const Model *m, const Clip *clip, const float *boxes, int32_t boxes_count, int32_t samples, float *o) {
 	State s = {};
@@ -657,7 +662,7 @@ static void clip_bounds(const Model *m, const Clip *clip, const float *boxes, in
 		pose_bones(&s, samples > 1 ? clip->duration * i / (samples - 1) : 0, g.data());
 		for (int e = 0; e < n; e++) {
 			const float *b = boxes + e * 6;
-			if (b[0] > b[3]) {
+			if (b[0] > b[3] || size_t(m->entries[e].bone) >= nb) {
 				continue;
 			}
 			Pose p;

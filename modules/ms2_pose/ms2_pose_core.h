@@ -137,5 +137,9 @@ const Api *api();
 
 // How many entries the model's palette has.
 int entry_count(const Model *model);
+int bone_count(const Model *model);
+
+// The palette of a body with entries of its own (what it wears) in place of the model's; an entry of no bone (-1) is left as it is.
+void palette_of(const State *state, double now, const EntryDesc *entries, int32_t entry_count, float *out);
 
 } // namespace ms2pose
