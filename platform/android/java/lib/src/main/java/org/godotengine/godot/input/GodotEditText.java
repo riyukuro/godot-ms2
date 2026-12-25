@@ -128,17 +128,8 @@ public class GodotEditText extends EditText {
 				String text = edit.mOriginText;
 				if (edit.requestFocus()) {
 					edit.removeTextChangedListener(edit.mInputWrapper);
-					setMaxInputLength(edit);
+					// Before the input type: a changed type hands the keyboard the text that stands here, which can be a password.
 					edit.setText("");
-					edit.append(text);
-					if (msg.arg2 != -1) {
-						int selectionStart = Math.min(msg.arg1, edit.length());
-						int selectionEnd = Math.min(msg.arg2, edit.length());
-						edit.setSelection(selectionStart, selectionEnd);
-						edit.mInputWrapper.setSelection(true);
-					} else {
-						edit.mInputWrapper.setSelection(false);
-					}
 
 					int inputType = InputType.TYPE_CLASS_TEXT;
 					String acceptCharacters = null;
@@ -179,9 +170,24 @@ public class GodotEditText extends EditText {
 						}
 					}
 
+					// After the input type: a changed type sets the text anew, with the caret in front of it.
+					setMaxInputLength(edit);
+					edit.append(text);
+					if (msg.arg2 != -1) {
+						int selectionStart = Math.min(msg.arg1, edit.length());
+						int selectionEnd = Math.min(msg.arg2, edit.length());
+						edit.setSelection(selectionStart, selectionEnd);
+						edit.mInputWrapper.setSelection(true);
+					} else {
+						edit.setSelection(edit.length());
+						edit.mInputWrapper.setSelection(false);
+					}
+
 					edit.mInputWrapper.setOriginText(text);
 					edit.addTextChangedListener(edit.mInputWrapper);
 					final InputMethodManager imm = (InputMethodManager)mRenderView.getView().getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+					// The keyboard may be up for another text already, and learns of this one and its caret only here.
+					imm.restartInput(edit);
 					imm.showSoftInput(edit, 0);
 				}
 			} break;
