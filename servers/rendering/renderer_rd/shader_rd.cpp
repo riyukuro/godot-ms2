@@ -38,6 +38,7 @@
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
 #include "core/version.h"
+#include "servers/rendering/renderer_rd/compilation_pools_rd.h"
 #include "servers/rendering/shader_include_db.h"
 
 #define ENABLE_SHADER_CACHE 1
@@ -701,7 +702,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	// Set before spawning the group task. If a cached shader fails to load, this will be set to `false`, allowing the recompiled shader to be resaved to the cache.
 	p_version->group_loaded_from_cache.write[p_group] = true;
 
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_load_variant_from_cache, compile_data, variant_count, -1, true, "LoadVariantFromCache");
+	WorkerThreadPool::GroupID group_task = CompilationPoolsRD::get().shaders->add_template_group_task(this, &ShaderRD::_load_variant_from_cache, compile_data, variant_count, -1, true, "LoadVariantFromCache");
 	p_version->group_compilation_tasks.write[p_group] = group_task;
 
 	return true;
@@ -751,7 +752,7 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
+	WorkerThreadPool::GroupID group_task = CompilationPoolsRD::get().shaders->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
 	p_version->group_compilation_tasks.write[p_group] = group_task;
 	p_version->group_loaded_from_cache.write[p_group] = false;
 }
@@ -761,7 +762,7 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 		return;
 	}
 	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	CompilationPoolsRD::get().shaders->wait_for_group_task_completion(group_task);
 	p_version->group_compilation_tasks.write[p_group] = 0;
 
 	bool all_valid = true;
@@ -927,12 +928,42 @@ bool ShaderRD::version_is_group_compiled(RID p_version, int p_group) {
 
 	const WorkerThreadPool::GroupID task = version->group_compilation_tasks[p_group];
 	if (task != 0) {
-		if (!WorkerThreadPool::get_singleton()->is_group_task_completed(task)) {
+		if (!CompilationPoolsRD::get().shaders->is_group_task_completed(task)) {
 			return false;
 		}
 		_compile_version_end(version, p_group);
 	}
 	return version->valid;
+}
+
+bool ShaderRD::version_is_compiling(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+
+	if (!version->mutex->try_lock()) {
+		return true; // Another thread starts the compilation or waits for it.
+	}
+
+	if (version->dirty) {
+		_initialize_version(version);
+		for (int i = 0; i < group_enabled.size(); i++) {
+			if (!group_enabled[i]) {
+				_allocate_placeholders(version, i);
+				continue;
+			}
+			_compile_version_start(version, i);
+		}
+	}
+
+	bool compiling = false;
+	for (const WorkerThreadPool::GroupID task : version->group_compilation_tasks) {
+		if (task != 0 && !CompilationPoolsRD::get().shaders->is_group_task_completed(task)) {
+			compiling = true;
+			break;
+		}
+	}
+	version->mutex->unlock();
+	return compiling;
 }
 
 bool ShaderRD::version_free(RID p_version) {

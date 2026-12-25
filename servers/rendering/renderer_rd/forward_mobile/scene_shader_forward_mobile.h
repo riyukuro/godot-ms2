@@ -41,6 +41,7 @@ class SceneShaderForwardMobile {
 private:
 	static SceneShaderForwardMobile *singleton;
 	static Mutex singleton_mutex;
+	static Mutex compiler_mutex; // Only for the use of compiler.
 
 public:
 	enum ShaderVersion {

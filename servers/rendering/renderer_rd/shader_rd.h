@@ -233,6 +233,8 @@ public:
 
 	bool version_is_valid(RID p_version);
 	bool version_is_group_compiled(RID p_version, int p_group);
+	// Whether asking for one of the version's shaders would wait now, as it is being compiled. Starts the compilation if needed; never waits.
+	bool version_is_compiling(RID p_version);
 
 	bool version_free(RID p_version);
 

@@ -179,7 +179,7 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 
 	Error err = OK;
 	{
-		MutexLock lock(SceneShaderForwardMobile::singleton_mutex);
+		MutexLock lock(SceneShaderForwardMobile::compiler_mutex); // Not singleton_mutex: the materials of a frame take that one.
 		err = SceneShaderForwardMobile::singleton->compiler.compile(RSE::SHADER_SPATIAL, code, &actions, path, gen_code);
 	}
 
@@ -576,6 +576,7 @@ RendererRD::MaterialStorage::MaterialData *SceneShaderForwardMobile::_create_mat
 
 SceneShaderForwardMobile *SceneShaderForwardMobile::singleton = nullptr;
 Mutex SceneShaderForwardMobile::singleton_mutex;
+Mutex SceneShaderForwardMobile::compiler_mutex;
 
 SceneShaderForwardMobile::SceneShaderForwardMobile() {
 	// there should be only one of these, contained within our RenderForwardMobile singleton.

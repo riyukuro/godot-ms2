@@ -2653,6 +2653,20 @@ void MaterialStorage::_update_queued_materials() {
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
+
+		// The parameters need the compiled shader. The frame doesn't wait for one while nothing it draws uses the material
+		// (made by a loading thread that has the shader compiled ahead); the material stays queued.
+		if (material->data && material->shader_type == SHADER_TYPE_3D && !material->dependency.has_instances()) {
+			const Pair<ShaderRD *, RID> native = material->shader->data->get_native_shader_and_version();
+			if (native.first && native.second.is_valid() && native.first->version_is_compiling(native.second)) {
+				MutexLock lock(material_update_list_mutex);
+				if (!material->update_element.in_list()) {
+					material_update_list.add(&material->update_element);
+				}
+				continue;
+			}
+		}
+
 		bool uniforms_changed = false;
 
 		if (material->data) {
