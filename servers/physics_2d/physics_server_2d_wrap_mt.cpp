@@ -83,6 +83,7 @@ void PhysicsServer2DWrapMT::end_sync() {
 
 	if (create_thread) {
 		doing_sync.clear();
+		command_queue.tell_pump_again(); // It woke up for what came during the sync, and left it.
 	}
 }
 

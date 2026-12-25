@@ -134,9 +134,12 @@ class CommandQueueMT {
 
 	template <typename T, bool NeedsSync, typename... Args>
 	_FORCE_INLINE_ void _push_internal(MutexLock<BinaryMutex> &p_lock, Args &&...p_args) {
+		// The pump was told when the first waiting command came, and _flush() only ends (under this lock) when none is
+		// left. Telling it again for each further command costs a second lock per call, shared with all worker threads.
+		const bool told = !command_mem.is_empty();
 		create_command<T>(std::forward<Args>(p_args)...);
 
-		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
+		if (!told && pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
 		}
 
@@ -229,6 +232,13 @@ class CommandQueueMT {
 
 	void _no_op() {}
 
+	// Under the lock.
+	void _tell_of_waiting() {
+		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID && !command_mem.is_empty()) {
+			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+		}
+	}
+
 public:
 	template <typename T, typename M, typename... Args>
 	void push(T *p_instance, M p_method, Args &&...p_args) {
@@ -281,6 +291,14 @@ public:
 	void set_pump_task_id(WorkerThreadPool::TaskID p_task_id) {
 		MutexLock lock(mutex);
 		pump_task_id = p_task_id;
+		_tell_of_waiting(); // Nobody was told of these.
+	}
+
+	// For a pump that may wake up and not flush (the physics servers while they are in sync): the commands it left are not
+	// announced again by the next one, so whoever lets it flush again must call this after.
+	void tell_pump_again() {
+		MutexLock lock(mutex);
+		_tell_of_waiting();
 	}
 
 	CommandQueueMT() {

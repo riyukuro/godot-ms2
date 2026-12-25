@@ -519,4 +519,153 @@ TEST_CASE("[CommandQueue] Test Parameter Passing Semantics") {
 	sts.destroy_threads();
 }
 
+class PumpWork {
+public:
+	CommandQueueMT queue;
+	SafeNumeric<uint32_t> done;
+	bool exit = false; // Only the pump reads and writes it.
+	Thread::ID pump_thread = Thread::UNASSIGNED_ID;
+
+	void add(uint32_t p_count) { done.add(p_count); }
+	void stop() { exit = true; }
+	void pump() {
+		pump_thread = Thread::get_caller_id();
+		while (!exit) {
+			WorkerThreadPool::get_singleton()->yield();
+			queue.flush_all();
+		}
+	}
+
+	bool reaches(uint32_t p_count) {
+		for (int i = 0; i < 5000 && done.get() != p_count; i++) {
+			OS::get_singleton()->delay_usec(1000);
+		}
+		return done.get() == p_count;
+	}
+
+	static void run_pump(void *p_self) { static_cast<PumpWork *>(p_self)->pump(); }
+
+	static void push_many(void *p_self) {
+		PumpWork *self = static_cast<PumpWork *>(p_self);
+		for (int i = 0; i < 20000; i++) {
+			if (i % 1000 == 999) {
+				self->queue.push_and_sync(self, &PumpWork::add, 1);
+			} else {
+				self->queue.push(self, &PumpWork::add, 1);
+			}
+		}
+	}
+};
+
+TEST_CASE("[CommandQueue] A pump on the worker pool runs every command without a sync") {
+	PumpWork work;
+	work.queue.push(&work, &PumpWork::add, 1); // Before there is a pump.
+	WorkerThreadPool::TaskID tid = WorkerThreadPool::get_singleton()->add_native_task(&PumpWork::run_pump, &work, true);
+	work.queue.set_pump_task_id(tid);
+	CHECK_MESSAGE(work.reaches(1), "The pump runs what was pushed before it was known.");
+
+	uint32_t expected = 1;
+	bool all = true;
+	for (int i = 0; i < 500 && all; i++) { // The pump goes to sleep and is woken again.
+		const int count = 1 + i % 3;
+		for (int j = 0; j < count; j++) {
+			work.queue.push(&work, &PumpWork::add, 1);
+		}
+		expected += count;
+		all = work.reaches(expected);
+	}
+	CHECK_MESSAGE(all, "Every burst is run without another call.");
+
+	Thread threads[4];
+	for (Thread &thread : threads) {
+		thread.start(&PumpWork::push_many, &work);
+	}
+	for (Thread &thread : threads) {
+		thread.wait_to_finish();
+	}
+	CHECK_MESSAGE(work.reaches(expected + 4 * 20000), "Commands of several threads are all run.");
+
+	work.queue.push(&work, &PumpWork::stop);
+	WorkerThreadPool::get_singleton()->wait_for_task_completion(tid);
+}
+
+class OtherTaskOnPumpThread {
+public:
+	PumpWork work;
+	SafeNumeric<uint32_t> blocked;
+	SafeFlag started;
+	SafeFlag go;
+	Semaphore release;
+	bool on_pump_thread = false;
+
+	// Keeps one worker busy, but not the one of the pump.
+	static void block(void *p_self) {
+		OtherTaskOnPumpThread *self = static_cast<OtherTaskOnPumpThread *>(p_self);
+		if (Thread::get_caller_id() == self->work.pump_thread) {
+			self->add_blocker();
+			OS::get_singleton()->delay_usec(1000);
+			return;
+		}
+		self->blocked.increment();
+		self->release.wait();
+	}
+	void add_blocker() {
+		WorkerThreadPool::TaskID id = WorkerThreadPool::get_singleton()->add_native_task(&OtherTaskOnPumpThread::block, this, true);
+		MutexLock lock(mutex);
+		tasks.push_back(id);
+	}
+
+	static void yielding(void *p_self) {
+		OtherTaskOnPumpThread *self = static_cast<OtherTaskOnPumpThread *>(p_self);
+		self->on_pump_thread = Thread::get_caller_id() == self->work.pump_thread;
+		self->started.set();
+		while (!self->go.is_set()) {
+			OS::get_singleton()->delay_usec(100);
+		}
+		WorkerThreadPool::get_singleton()->yield();
+	}
+
+	Mutex mutex;
+	LocalVector<WorkerThreadPool::TaskID> tasks;
+};
+
+TEST_CASE("[CommandQueue] A task that yields on the thread of the pump does not use up its wake-up") {
+	OtherTaskOnPumpThread other;
+	PumpWork &work = other.work;
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	WorkerThreadPool::TaskID tid = pool->add_native_task(&PumpWork::run_pump, &work, true);
+	work.queue.set_pump_task_id(tid);
+	work.queue.push(&work, &PumpWork::add, 1);
+	REQUIRE(work.reaches(1));
+
+	const uint32_t others = pool->get_thread_count() - 1;
+	for (uint32_t i = 0; i < others; i++) {
+		other.add_blocker();
+	}
+	for (int i = 0; i < 5000 && other.blocked.get() != others; i++) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	REQUIRE(other.blocked.get() == others);
+
+	WorkerThreadPool::TaskID yielding = pool->add_native_task(&OtherTaskOnPumpThread::yielding, &other, true);
+	for (int i = 0; i < 5000 && !other.started.is_set(); i++) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK(other.on_pump_thread);
+
+	work.queue.push(&work, &PumpWork::add, 1);
+	pool->notify_yield_over(yielding);
+	other.go.set();
+	CHECK_MESSAGE(work.reaches(2), "The pump still knows that a command waits.");
+
+	work.queue.push(&work, &PumpWork::stop);
+	pool->notify_yield_over(tid); // So that the test ends when the check above fails.
+	other.release.post(others);
+	pool->wait_for_task_completion(yielding);
+	pool->wait_for_task_completion(tid);
+	for (uint32_t i = 0; i < other.tasks.size(); i++) {
+		pool->wait_for_task_completion(other.tasks[i]);
+	}
+}
+
 } // namespace TestCommandQueue

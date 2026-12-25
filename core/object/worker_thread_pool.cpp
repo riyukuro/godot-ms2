@@ -79,9 +79,6 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		prev_task = curr_thread.current_task;
 		curr_thread.current_task = p_task;
 		curr_thread.has_pump_task = p_task->is_pump_task;
-		if (p_task->pending_notify_yield_over) {
-			curr_thread.yield_is_over = true;
-		}
 		task_mutex.unlock();
 	}
 #endif
@@ -504,8 +501,8 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 
 			bool wait_is_over = false;
 			if (unlikely(p_task == ThreadData::YIELDING)) {
-				if (p_caller_pool_thread->yield_is_over) {
-					p_caller_pool_thread->yield_is_over = false;
+				if (p_caller_pool_thread->current_task->yield_is_over) {
+					p_caller_pool_thread->current_task->yield_is_over = false;
 					wait_is_over = true;
 				}
 			} else {
@@ -647,16 +644,15 @@ void WorkerThreadPool::notify_yield_over(TaskID p_task_id) {
 		ERR_FAIL_MSG("Invalid Task ID.");
 	}
 	Task *task = *taskp;
-	if (task->pool_thread_index == -1) { // Completed or not started yet.
-		if (!task->completed) {
-			// This avoids a race condition where a task is created and yield-over called before it's processed.
-			task->pending_notify_yield_over = true;
-		}
+	if (task->completed) {
+		return;
+	}
+	task->yield_is_over = true;
+	if (task->pool_thread_index == -1) { // Not started yet; its first yield will be over at once.
 		return;
 	}
 
 	ThreadData &td = threads[task->pool_thread_index];
-	td.yield_is_over = true;
 	td.signaled = true;
 	td.cond_var.notify_one();
 }
