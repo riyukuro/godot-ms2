@@ -85,6 +85,13 @@ struct Play {
 	int32_t pad;
 };
 
+// Rotation x y z w, position, uniform scale.
+struct Pose {
+	float q[4];
+	float t[3];
+	float s;
+};
+
 // An instance's state. The game writes it, the pose tasks read a copy taken once a frame.
 struct State {
 	Model *model;
@@ -98,13 +105,9 @@ struct State {
 	int32_t active; // 0: not evaluated
 	int32_t column, row; // where its palette starts in the texture, in texels
 	int32_t reserved;
-};
-
-// Rotation x y z w, position, uniform scale.
-struct Pose {
-	float q[4];
-	float t[3];
-	float s;
+	// Every bone in its parent as the clips before left it: a part (position, rotation, scale) the playing clip has no keys for
+	// stays there, as in the client. Null: no clip played before, such a part has the model's own pose or the filled one.
+	const Pose *held;
 };
 
 struct Api {
@@ -118,7 +121,8 @@ struct Api {
 	const Clip *(*clip_read)(Model *model, const uint8_t *bytes, int64_t length, const char *sequence, ClipInfo *info, char *error, int32_t error_size);
 	// A clip from poses sampled evenly over `duration`, frames * bone_count of them; mask: per bone 1 position, 2 rotation, 4 scale.
 	const Clip *(*clip_sampled)(Model *model, const Pose *poses, const uint8_t *mask, int32_t frames, double duration, int32_t loop);
-	// The clip whose first frame the bones take that the playing clip has no keys for; later clips fill what is still missing.
+	// The clip whose first frame the bones take that neither the playing clip nor one before it has keys for; later clips fill
+	// what is still missing.
 	void (*clip_fill)(Model *model, const Clip *clip);
 	// The clip of the model's own controllers: it plays beside the others, over the bones it has keys for.
 	void (*clip_free)(Model *model, const Clip *clip);
@@ -131,6 +135,9 @@ struct Api {
 	void (*clip_bounds)(const Model *model, const Clip *clip, const float *boxes, int32_t boxes_count, int32_t samples, float *out);
 	// The palette as the shader reads it: 8 floats an entry (rotation * 0.5 + 0.5, position, scale * 0.5 + 0.5).
 	void (*palette)(const State *state, double now, float *out);
+	// What the clips of `state` leave behind when another takes over at `now`: the clip fading out as its fade ends, over it the
+	// playing one, which goes on for `seconds` of its own time while it fades. The next state's `held`.
+	void (*leave)(const State *state, double now, double seconds, Pose *out);
 };
 
 const Api *api();

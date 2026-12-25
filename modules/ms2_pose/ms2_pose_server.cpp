@@ -188,15 +188,38 @@ void MS2PoseServer::_slot_free(MS2PoseServer *p_server, int32_t p_slot) {
 	if (--r.used == 0) {
 		r.width = 0;
 	}
+	if (st.held) {
+		s.dying_poses.push_back(const_cast<ms2pose::Pose *>(st.held));
+	}
 	st = ms2pose::State();
 	s.free_slots.push_back(p_slot);
 	s.live--;
 	if (Entries *&e = s.entries[p_slot]) {
 		s.dying_entries.push_back(e);
 		e = nullptr;
-		if (!s.pending.load(std::memory_order_acquire)) {
-			s._free_models();
-		}
+	}
+	if (!s.pending.load(std::memory_order_acquire)) {
+		s._free_models();
+	}
+}
+
+void MS2PoseServer::_slot_hold(MS2PoseServer *p_server, int32_t p_slot, const ms2pose::Pose *p_poses) {
+	MS2PoseServer &s = *p_server;
+	ERR_FAIL_INDEX(p_slot, s.high);
+	ms2pose::State &st = s.states[p_slot];
+	ERR_FAIL_NULL(st.model);
+	ms2pose::Pose *held = nullptr;
+	if (p_poses) {
+		const size_t bytes = sizeof(ms2pose::Pose) * ms2pose::bone_count(st.model);
+		held = static_cast<ms2pose::Pose *>(memalloc(bytes));
+		memcpy(held, p_poses, bytes);
+	}
+	if (st.held) {
+		s.dying_poses.push_back(const_cast<ms2pose::Pose *>(st.held)); // the pose tasks may still read it
+	}
+	st.held = held;
+	if (!s.pending.load(std::memory_order_acquire)) {
+		s._free_models();
 	}
 }
 
@@ -217,6 +240,10 @@ void MS2PoseServer::_free_models() {
 		memdelete(e);
 	}
 	dying_entries.clear();
+	for (ms2pose::Pose *p : dying_poses) {
+		memfree(p);
+	}
+	dying_poses.clear();
 }
 
 // Room for p_rows rows: a new texture under the same Texture2D. What it held is written again by the next frame.
@@ -341,7 +368,7 @@ MS2PoseServer::MS2PoseServer() {
 	states = static_cast<ms2pose::State *>(calloc(MAX_SLOTS, sizeof(ms2pose::State)));
 	texture.instantiate();
 	texture->get_rid(); // made here, not at a first use while the render thread sets it
-	api = { ms2pose::api(), states, &clock, this, _slot_add, _slot_free, _model_free };
+	api = { ms2pose::api(), states, &clock, this, _slot_add, _slot_free, _model_free, _slot_hold };
 	body_api = { 1, BODY_BLOCK, BODY_ROWS, _body_add };
 	RS::get_singleton()->connect(SNAME("frame_pre_draw"), callable_mp(this, &MS2PoseServer::_frame));
 }
@@ -357,6 +384,11 @@ MS2PoseServer::~MS2PoseServer() {
 	for (Entries *e : entries) {
 		if (e) {
 			dying_entries.push_back(e);
+		}
+	}
+	for (int i = 0; i < high; i++) {
+		if (states[i].held) {
+			dying_poses.push_back(const_cast<ms2pose::Pose *>(states[i].held));
 		}
 	}
 	_free_models();

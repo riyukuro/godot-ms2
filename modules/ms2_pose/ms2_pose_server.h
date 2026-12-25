@@ -63,6 +63,8 @@ public:
 		void (*slot_free)(MS2PoseServer *server, int32_t slot);
 		// Frees a model and its clips once no pose task can still read them; its slots must be free.
 		void (*model_free)(MS2PoseServer *server, ms2pose::Model *model);
+		// The slot's state keeps a copy of `poses` (one a bone) as its `held`; null: none.
+		void (*slot_hold)(MS2PoseServer *server, int32_t slot, const ms2pose::Pose *poses);
 	};
 
 	// Bodies with palette entries of their own: a player's, one table for each thing it wears, one after another. The meshes keep
@@ -119,6 +121,7 @@ private:
 	double last_eval_usec = 0;
 	LocalVector<ms2pose::Model *> dying;
 	LocalVector<Entries *> dying_entries;
+	LocalVector<ms2pose::Pose *> dying_poses;
 	ObjectID camera;
 
 	void _frame();
@@ -133,6 +136,7 @@ private:
 	static int32_t _body_add(MS2PoseServer *p_server, ms2pose::Model *p_model, const ms2pose::EntryDesc *p_entries, int32_t p_count, float *r_code);
 	static void _slot_free(MS2PoseServer *p_server, int32_t p_slot);
 	static void _model_free(MS2PoseServer *p_server, ms2pose::Model *p_model);
+	static void _slot_hold(MS2PoseServer *p_server, int32_t p_slot, const ms2pose::Pose *p_poses);
 
 protected:
 	static void _bind_methods();

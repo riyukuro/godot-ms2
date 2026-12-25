@@ -503,35 +503,75 @@ static Pose *scratch(int which, size_t n) {
 	return rooms[which].data();
 }
 
+// The parts a clip has keys for, by bone; kept by each thread.
+static uint8_t *part_scratch(int which, size_t n) {
+	thread_local std::vector<uint8_t> rooms[2];
+	rooms[which].assign(n, 0);
+	return rooms[which].data();
+}
+
+// The pose under the clips' keys.
+static const Pose *under(const State &s) { return s.held ? s.held : s.model->fill.load(std::memory_order_acquire)->pose.data(); }
+
 static void locals(const State &s, double now, Pose *o) {
 	const Model *m = s.model;
 	const size_t nb = m->bones.size();
-	const Fill *f = m->fill.load(std::memory_order_acquire);
-	memcpy(o, f->pose.data(), nb * sizeof(Pose));
-	if (s.cur.clip) {
-		apply(m, *s.cur.clip, clip_time(s.cur, now), o, nullptr);
-	}
-	if (s.prev.clip && s.fade_length > 0) {
-		double w = (now - s.fade_start) / s.fade_length;
-		if (w < 1) {
-			w = std::max(0.0, w);
-			Pose *a = scratch(1, nb);
-			memcpy(a, f->pose.data(), nb * sizeof(Pose));
-			apply(m, *s.prev.clip, clip_time(s.prev, now), a, nullptr);
-			for (size_t i = 0; i < nb; i++) {
+	const Pose *base = under(s);
+	memcpy(o, base, nb * sizeof(Pose));
+	const double w = s.prev.clip && s.fade_length > 0 ? std::max(0.0, (now - s.fade_start) / s.fade_length) : 1;
+	if (!(w < 1)) {
+		if (s.cur.clip) {
+			apply(m, *s.cur.clip, clip_time(s.cur, now), o, nullptr);
+		}
+	} else {
+		uint8_t *in = part_scratch(0, nb), *out = part_scratch(1, nb);
+		if (s.cur.clip) {
+			apply(m, *s.cur.clip, clip_time(s.cur, now), o, in);
+		}
+		Pose *a = scratch(1, nb);
+		memcpy(a, base, nb * sizeof(Pose));
+		apply(m, *s.prev.clip, clip_time(s.prev, now), a, out);
+		// a part only one of the two has keys for is that one's alone: the weights are shared out among the clips that have
+		// a value (NiPoseBlender::ComputeNormalizedWeights)
+		for (size_t i = 0; i < nb; i++) {
+			const uint8_t both = in[i] & out[i], old = out[i] & ~in[i];
+			if (both & PART_T) {
 				for (int d = 0; d < 3; d++) {
 					o[i].t[d] = float(a[i].t[d] + (o[i].t[d] - a[i].t[d]) * w);
 				}
+			} else if (old & PART_T) {
+				memcpy(o[i].t, a[i].t, sizeof(float) * 3);
+			}
+			if (both & PART_S) {
 				o[i].s = float(a[i].s + (o[i].s - a[i].s) * w);
+			} else if (old & PART_S) {
+				o[i].s = a[i].s;
+			}
+			if (both & PART_R) {
 				if (memcmp(a[i].q, o[i].q, sizeof(float) * 4) != 0) {
 					store(slerp(load(a[i].q), load(o[i].q), w), o[i].q);
 				}
+			} else if (old & PART_R) {
+				memcpy(o[i].q, a[i].q, sizeof(float) * 4);
 			}
 		}
 	}
 	if (const Clip *own = m->free.load(std::memory_order_acquire)) {
 		Play p = { own, 0, s.free_start, 1, own->loop, 0 };
 		apply(m, *own, clip_time(p, now), o, nullptr);
+	}
+}
+
+static void leave(const State *s, double now, double seconds, Pose *o) {
+	const Model *m = s->model;
+	memcpy(o, under(*s), m->bones.size() * sizeof(Pose));
+	if (s->prev.clip && s->fade_length > 0) {
+		apply(m, *s->prev.clip, clip_time(s->prev, s->fade_start + s->fade_length), o, nullptr);
+	}
+	if (s->cur.clip) {
+		Play p = s->cur;
+		p.phase += seconds;
+		apply(m, *p.clip, clip_time(p, now), o, nullptr);
 	}
 }
 
@@ -1354,7 +1394,7 @@ static const Clip *clip_sampled(Model *model, const Pose *poses, const uint8_t *
 }
 
 const Api *api() {
-	static const Api a = { 1, int32_t(sizeof(State)), model_create, model_free, clip_read, clip_sampled, clip_fill, clip_free, pose_bones, pose_bone, clip_locals, clip_bounds, palette };
+	static const Api a = { 2, int32_t(sizeof(State)), model_create, model_free, clip_read, clip_sampled, clip_fill, clip_free, pose_bones, pose_bone, clip_locals, clip_bounds, palette, leave };
 	return &a;
 }
 
