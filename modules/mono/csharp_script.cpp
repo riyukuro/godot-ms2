@@ -1247,7 +1247,10 @@ void CSharpLanguage::_instance_binding_free_callback(void *, void *, void *p_bin
 
 		CSharpScriptBinding &script_binding = data->value();
 
-		if (script_binding.inited) {
+		// Under the release lock, as another thread may be disposing the managed instance. The handle is already
+		// released if a swap in _instance_binding_reference_callback found the managed instance collected.
+		MutexLock release_lock(csharp_lang->script_gchandle_release_mutex);
+		if (script_binding.inited && !script_binding.gchandle.is_released()) {
 			// Set the native instance field to IntPtr.Zero, if not yet garbage collected.
 			// This is done to avoid trying to dispose the native instance from Dispose(bool).
 			GDMonoCache::managed_callbacks.ScriptManagerBridge_SetGodotObjectPtr(
