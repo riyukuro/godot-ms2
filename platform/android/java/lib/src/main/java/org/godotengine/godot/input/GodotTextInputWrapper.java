@@ -137,7 +137,8 @@ public class GodotTextInputWrapper implements TextWatcher, OnEditorActionListene
 			// Enter key has been pressed
 			mRenderView.getInputHandler().handleKeyEvent(KeyEvent.KEYCODE_ENTER, 0, 0, true, false);
 			mRenderView.getInputHandler().handleKeyEvent(KeyEvent.KEYCODE_ENTER, 0, 0, false, false);
-			mRenderView.getView().requestFocus();
+			// The focus stays here until the keyboard is closed: Enter may have moved on to the next text, and a keyboard over
+			// the whole screen, as in landscape, goes away by itself when a view without text gets the focus.
 			return true;
 		}
 		return false;
