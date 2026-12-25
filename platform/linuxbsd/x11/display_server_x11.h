@@ -186,6 +186,8 @@ class DisplayServerX11 : public DisplayServer {
 		bool focused = true;
 		bool minimized = false;
 		bool maximized = false;
+		mutable bool hidden_known = false; // Until the next PropertyNotify of _NET_WM_STATE.
+		mutable bool hidden = false;
 		bool is_popup = false;
 		bool layered_window = false;
 		bool mpass = false;
@@ -343,6 +345,7 @@ class DisplayServerX11 : public DisplayServer {
 	bool _window_maximize_check(DisplayServerEnums::WindowID p_window, const char *p_atom_name) const;
 	bool _window_fullscreen_check(DisplayServerEnums::WindowID p_window) const;
 	bool _window_minimize_check(DisplayServerEnums::WindowID p_window) const;
+	bool _window_hidden(DisplayServerEnums::WindowID p_window) const;
 	void _validate_fullscreen_on_map(DisplayServerEnums::WindowID p_window);
 	void _update_size_hints(DisplayServerEnums::WindowID p_window);
 	void _update_motif_wm_hints(DisplayServerEnums::WindowID p_window);

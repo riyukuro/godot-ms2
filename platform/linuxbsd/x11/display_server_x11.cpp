@@ -2960,6 +2960,16 @@ bool DisplayServerX11::_window_minimize_check(DisplayServerEnums::WindowID p_win
 	return false;
 }
 
+// The same answer, asked of the X server only when the property changed since (each window listens to its properties).
+bool DisplayServerX11::_window_hidden(DisplayServerEnums::WindowID p_window) const {
+	const WindowData &wd = windows[p_window];
+	if (!wd.hidden_known) {
+		wd.hidden = _window_minimize_check(p_window);
+		wd.hidden_known = true;
+	}
+	return wd.hidden;
+}
+
 bool DisplayServerX11::_window_fullscreen_check(DisplayServerEnums::WindowID p_window) const {
 	ERR_FAIL_COND_V(!windows.has(p_window), false);
 	const WindowData &wd = windows[p_window];
@@ -3536,15 +3546,18 @@ bool DisplayServerX11::window_is_focused(DisplayServerEnums::WindowID p_window) 
 }
 
 bool DisplayServerX11::window_can_draw(DisplayServerEnums::WindowID p_window) const {
-	//this seems to be all that is provided by X11
-	return window_get_mode(p_window) != DisplayServerEnums::WINDOW_MODE_MINIMIZED;
+	_THREAD_SAFE_METHOD_
+
+	ERR_FAIL_COND_V(!windows.has(p_window), true);
+	// Asked every frame: a question to the X server waits for its answer.
+	return !_window_hidden(p_window);
 }
 
 bool DisplayServerX11::can_any_window_draw() const {
 	_THREAD_SAFE_METHOD_
 
 	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
-		if (window_get_mode(E.key) != DisplayServerEnums::WINDOW_MODE_MINIMIZED) {
+		if (!_window_hidden(E.key)) {
 			return true;
 		}
 	}
@@ -5383,6 +5396,7 @@ void DisplayServerX11::process_events() {
 
 			case PropertyNotify: {
 				if (event.xproperty.atom == XInternAtom(x11_display, "_NET_WM_STATE", False)) {
+					windows[window_id].hidden_known = false;
 					_update_wm_state_hints(window_id);
 				}
 			} break;
