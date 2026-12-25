@@ -197,7 +197,7 @@ private:
 	bool modifiers_dirty = false;
 	void _find_modifiers();
 	void _process_modifiers();
-	void _process_changed();
+	void _process_changed(const Node *p_leaving = nullptr);
 	void _make_modifiers_dirty();
 	bool modifier_updating = false; // Is modifier updating now?
 

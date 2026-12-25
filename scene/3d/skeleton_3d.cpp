@@ -35,6 +35,7 @@
 #include "core/object/class_db.h"
 #include "scene/3d/skeleton_modifier_3d.h"
 #if !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
+#include "scene/3d/physics/physical_bone_3d.h"
 #include "scene/3d/physics/physical_bone_simulator_3d.h"
 #endif // _DISABLE_DEPRECATED && PHYSICS_3D_DISABLED
 #include "servers/rendering/rendering_server.h"
@@ -331,7 +332,15 @@ void Skeleton3D::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_process_changed();
 #if !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
-			setup_simulator();
+			// The compatibility simulator is a modifier: with one, the skeleton saves and restores every bone each frame,
+			// though nothing moves. Only physical bones right under the skeleton need it (see also get_simulator()).
+			bool wanted = simulator != nullptr;
+			for (int i = 0; i < get_child_count() && !wanted; i++) {
+				wanted = Object::cast_to<PhysicalBone3D>(get_child(i)) != nullptr;
+			}
+			if (wanted) {
+				setup_simulator();
+			}
 #endif // _DISABLE_DEPRECATED && PHYSICS_3D_DISABLED
 		} break;
 		case NOTIFICATION_POST_ENTER_TREE: {
@@ -489,8 +498,16 @@ Skeleton3D::ModifierCallbackModeProcess Skeleton3D::get_modifier_callback_mode_p
 	return modifier_callback_mode_process;
 }
 
-void Skeleton3D::_process_changed() {
-	if (modifier_callback_mode_process == MODIFIER_CALLBACK_MODE_PROCESS_IDLE) {
+void Skeleton3D::_process_changed(const Node *p_leaving) {
+	// advance() is for the modifiers only: a skeleton without one asks for no frame (add_child_notify() comes back here).
+	bool modified = false;
+	for (int i = 0; i < get_child_count() && !modified; i++) {
+		modified = get_child(i) != p_leaving && Object::cast_to<SkeletonModifier3D>(get_child(i)) != nullptr;
+	}
+	if (!modified) {
+		set_process_internal(false);
+		set_physics_process_internal(false);
+	} else if (modifier_callback_mode_process == MODIFIER_CALLBACK_MODE_PROCESS_IDLE) {
 		set_process_internal(true);
 		set_physics_process_internal(false);
 	} else if (modifier_callback_mode_process == MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS) {
@@ -1279,6 +1296,7 @@ void Skeleton3D::_process_modifiers() {
 void Skeleton3D::add_child_notify(Node *p_child) {
 	if (Object::cast_to<SkeletonModifier3D>(p_child)) {
 		_make_modifiers_dirty();
+		_process_changed();
 	}
 }
 
@@ -1291,6 +1309,7 @@ void Skeleton3D::move_child_notify(Node *p_child) {
 void Skeleton3D::remove_child_notify(Node *p_child) {
 	if (Object::cast_to<SkeletonModifier3D>(p_child)) {
 		_make_modifiers_dirty();
+		_process_changed(p_child); // It is still among the children.
 	}
 }
 
@@ -1439,6 +1458,9 @@ Transform3D Skeleton3D::get_bone_global_pose_no_override(int p_bone) const {
 
 #ifndef PHYSICS_3D_DISABLED
 Node *Skeleton3D::get_simulator() {
+	if (!simulator && is_inside_tree()) {
+		setup_simulator(); // The first physical bone added to a skeleton in the tree asks here.
+	}
 	return simulator;
 }
 
@@ -1465,7 +1487,7 @@ void Skeleton3D::physical_bones_stop_simulation() {
 }
 
 void Skeleton3D::physical_bones_start_simulation_on(const TypedArray<StringName> &p_bones) {
-	PhysicalBoneSimulator3D *sim = cast_to<PhysicalBoneSimulator3D>(simulator);
+	PhysicalBoneSimulator3D *sim = cast_to<PhysicalBoneSimulator3D>(get_simulator()); // Physical bones may come later.
 	if (!sim) {
 		return;
 	}
