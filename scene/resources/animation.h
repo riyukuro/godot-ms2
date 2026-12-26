@@ -37,6 +37,26 @@
 
 #define ANIM_MIN_LENGTH 0.001
 
+// Keys an Animation does not hold itself. A position, rotation or scale track that names a channel of the
+// animation's key source has no keys of its own: its value at a time is asked from the source. The source is shared by
+// every mixer that plays the animation and by the copies of the animation, so sampling must not change it and must be
+// safe on several threads at once.
+class AnimationKeySource : public RefCounted {
+	GDSOFTCLASS(AnimationKeySource, RefCounted);
+
+public:
+	enum Part : uint8_t {
+		PART_POSITION,
+		PART_ROTATION,
+		PART_SCALE,
+	};
+
+	virtual int get_channel_count() const = 0;
+	// The value of one part of a channel at a time, or false when the channel has none. A rotation is a unit quaternion.
+	virtual bool sample_vector(int p_channel, Part p_part, double p_time, Vector3 &r_value) const = 0;
+	virtual bool sample_rotation(int p_channel, double p_time, Quaternion &r_value) const = 0;
+};
+
 class Animation : public Resource {
 	GDCLASS(Animation, Resource);
 	RES_BASE_EXTENSION("anim");
@@ -149,6 +169,7 @@ private:
 	struct PositionTrack : public Track {
 		LocalVector<TKey<Vector3>> positions;
 		int32_t compressed_track = -1;
+		int32_t source_channel = -1; // A channel of key_source; the track then has no keys.
 		PositionTrack() { type = TYPE_POSITION_3D; }
 	};
 
@@ -157,6 +178,7 @@ private:
 	struct RotationTrack : public Track {
 		LocalVector<TKey<Quaternion>> rotations;
 		int32_t compressed_track = -1;
+		int32_t source_channel = -1; // A channel of key_source; the track then has no keys.
 		RotationTrack() { type = TYPE_ROTATION_3D; }
 	};
 
@@ -165,6 +187,7 @@ private:
 	struct ScaleTrack : public Track {
 		LocalVector<TKey<Vector3>> scales;
 		int32_t compressed_track = -1;
+		int32_t source_channel = -1; // A channel of key_source; the track then has no keys.
 		ScaleTrack() { type = TYPE_SCALE_3D; }
 	};
 
@@ -335,6 +358,9 @@ private:
 	bool capture_included = false;
 	void _check_capture_included();
 
+	Ref<AnimationKeySource> key_source;
+	int32_t *_track_source_channel(int p_track) const;
+
 	/* Animation compression page format (version 1):
 	 *
 	 * Animation uses bitwidth based compression separated into small pages. The intention is that pages fit easily in the cache, so decoding is cache efficient.
@@ -494,6 +520,12 @@ public:
 	double track_get_key_time(int p_track, int p_key_idx) const;
 	real_t track_get_key_transition(int p_track, int p_key_idx) const;
 	bool track_is_compressed(int p_track) const;
+
+	// The source of the tracks that name a channel. It can only be changed while no track does.
+	void set_key_source(const Ref<AnimationKeySource> &p_source);
+	Ref<AnimationKeySource> get_key_source() const;
+	void track_set_source_channel(int p_track, int p_channel);
+	int track_get_source_channel(int p_track) const;
 
 	int position_track_insert_key(int p_track, double p_time, const Vector3 &p_position);
 	Error position_track_get_key(int p_track, int p_key, Vector3 *r_position) const;

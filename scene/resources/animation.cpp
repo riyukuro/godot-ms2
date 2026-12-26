@@ -63,6 +63,10 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 		}
 		compression.enabled = true;
 		return true;
+	} else if (p_name == SNAME("_key_source")) {
+		// For copies of the animation. A source is no resource, so a saved animation comes back without one.
+		set_key_source(Ref<AnimationKeySource>(Object::cast_to<AnimationKeySource>(p_value.get_validated_object())));
+		return true;
 	} else if (prop_name == SNAME("markers")) {
 		Array markers = p_value;
 		for (const Dictionary marker : markers) {
@@ -116,6 +120,9 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 
 		if (what == "path") {
 			track_set_path(track, p_value);
+		} else if (what == "source_channel") {
+			track_set_source_channel(track, p_value);
+			return true;
 		} else if (what == "compressed_track") {
 			int index = p_value;
 			ERR_FAIL_COND_V(!compression.enabled, false);
@@ -464,7 +471,13 @@ bool Animation::_set(const StringName &p_name, const Variant &p_value) {
 bool Animation::_get(const StringName &p_name, Variant &r_ret) const {
 	String prop_name = p_name;
 
-	if (p_name == SNAME("_compression")) {
+	if (p_name == SNAME("_key_source")) {
+		if (key_source.is_null()) {
+			return false;
+		}
+		r_ret = key_source;
+		return true;
+	} else if (p_name == SNAME("_compression")) {
 		if (!compression.enabled) {
 			return false;
 		}
@@ -546,6 +559,8 @@ bool Animation::_get(const StringName &p_name, Variant &r_ret) const {
 
 		} else if (what == "path") {
 			r_ret = track_get_path(track);
+		} else if (what == "source_channel") {
+			r_ret = track_get_source_channel(track);
 		} else if (what == "compressed_track") {
 			ERR_FAIL_COND_V(!compression.enabled, false);
 			Track *t = tracks[track];
@@ -870,6 +885,9 @@ void Animation::_get_property_list(List<PropertyInfo> *p_list) const {
 	if (compression.enabled) {
 		p_list->push_back(PropertyInfo(Variant::DICTIONARY, "_compression", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 	}
+	if (key_source.is_valid()) {
+		p_list->push_back(PropertyInfo(Variant::OBJECT, "_key_source", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+	}
 	p_list->push_back(PropertyInfo(Variant::ARRAY, "markers", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 	for (uint32_t i = 0; i < tracks.size(); i++) {
 		p_list->push_back(PropertyInfo(Variant::STRING, "tracks/" + itos(i) + "/type", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
@@ -878,6 +896,8 @@ void Animation::_get_property_list(List<PropertyInfo> *p_list) const {
 		p_list->push_back(PropertyInfo(Variant::NODE_PATH, "tracks/" + itos(i) + "/path", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		if (track_is_compressed(i)) {
 			p_list->push_back(PropertyInfo(Variant::INT, "tracks/" + itos(i) + "/compressed_track", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		} else if (track_get_source_channel(i) >= 0) {
+			p_list->push_back(PropertyInfo(Variant::INT, "tracks/" + itos(i) + "/source_channel", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		} else {
 			p_list->push_back(PropertyInfo(Variant::INT, "tracks/" + itos(i) + "/interp", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 			p_list->push_back(PropertyInfo(Variant::BOOL, "tracks/" + itos(i) + "/loop_wrap", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
@@ -1144,6 +1164,7 @@ int Animation::position_track_insert_key(int p_track, double p_time, const Vecto
 	PositionTrack *tt = static_cast<PositionTrack *>(t);
 
 	ERR_FAIL_COND_V(tt->compressed_track >= 0, -1);
+	ERR_FAIL_COND_V(tt->source_channel >= 0, -1);
 
 	TKey<Vector3> tkey;
 	tkey.time = p_time;
@@ -1187,6 +1208,10 @@ Error Animation::try_position_track_interpolate(int p_track, double p_time, Vect
 
 	PositionTrack *tt = static_cast<PositionTrack *>(t);
 
+	if (tt->source_channel >= 0) {
+		return key_source.is_valid() && key_source->sample_vector(tt->source_channel, AnimationKeySource::PART_POSITION, p_time, *r_interpolation) ? OK : ERR_UNAVAILABLE;
+	}
+
 	if (tt->compressed_track >= 0) {
 		if (_pos_scale_interpolate_compressed(tt->compressed_track, p_time, *r_interpolation)) {
 			return OK;
@@ -1224,6 +1249,7 @@ int Animation::rotation_track_insert_key(int p_track, double p_time, const Quate
 	RotationTrack *rt = static_cast<RotationTrack *>(t);
 
 	ERR_FAIL_COND_V(rt->compressed_track >= 0, -1);
+	ERR_FAIL_COND_V(rt->source_channel >= 0, -1);
 
 	TKey<Quaternion> tkey;
 	tkey.time = p_time;
@@ -1267,6 +1293,10 @@ Error Animation::try_rotation_track_interpolate(int p_track, double p_time, Quat
 
 	RotationTrack *rt = static_cast<RotationTrack *>(t);
 
+	if (rt->source_channel >= 0) {
+		return key_source.is_valid() && key_source->sample_rotation(rt->source_channel, p_time, *r_interpolation) ? OK : ERR_UNAVAILABLE;
+	}
+
 	if (rt->compressed_track >= 0) {
 		if (_rotation_interpolate_compressed(rt->compressed_track, p_time, *r_interpolation)) {
 			return OK;
@@ -1304,6 +1334,7 @@ int Animation::scale_track_insert_key(int p_track, double p_time, const Vector3 
 	ScaleTrack *st = static_cast<ScaleTrack *>(t);
 
 	ERR_FAIL_COND_V(st->compressed_track >= 0, -1);
+	ERR_FAIL_COND_V(st->source_channel >= 0, -1);
 
 	TKey<Vector3> tkey;
 	tkey.time = p_time;
@@ -1346,6 +1377,10 @@ Error Animation::try_scale_track_interpolate(int p_track, double p_time, Vector3
 	ERR_FAIL_COND_V(t->type != TYPE_SCALE_3D, ERR_INVALID_PARAMETER);
 
 	ScaleTrack *st = static_cast<ScaleTrack *>(t);
+
+	if (st->source_channel >= 0) {
+		return key_source.is_valid() && key_source->sample_vector(st->source_channel, AnimationKeySource::PART_SCALE, p_time, *r_interpolation) ? OK : ERR_UNAVAILABLE;
+	}
 
 	if (st->compressed_track >= 0) {
 		if (_pos_scale_interpolate_compressed(st->compressed_track, p_time, *r_interpolation)) {
@@ -4068,6 +4103,54 @@ real_t Animation::get_step() const {
 	return step;
 }
 
+int32_t *Animation::_track_source_channel(int p_track) const {
+	Track *t = tracks[p_track];
+	switch (t->type) {
+		case TYPE_POSITION_3D:
+			return &static_cast<PositionTrack *>(t)->source_channel;
+		case TYPE_ROTATION_3D:
+			return &static_cast<RotationTrack *>(t)->source_channel;
+		case TYPE_SCALE_3D:
+			return &static_cast<ScaleTrack *>(t)->source_channel;
+		default:
+			return nullptr;
+	}
+}
+
+void Animation::set_key_source(const Ref<AnimationKeySource> &p_source) {
+	if (p_source == key_source) {
+		return;
+	}
+	for (uint32_t i = 0; i < tracks.size(); i++) {
+		ERR_FAIL_COND_MSG(track_get_source_channel(i) >= 0, "The key source can't be changed while tracks name its channels.");
+	}
+	key_source = p_source;
+	emit_changed();
+}
+
+Ref<AnimationKeySource> Animation::get_key_source() const {
+	return key_source;
+}
+
+void Animation::track_set_source_channel(int p_track, int p_channel) {
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_track, tracks.size());
+	int32_t *channel = _track_source_channel(p_track);
+	ERR_FAIL_NULL_MSG(channel, "Only position, rotation and scale tracks can take their keys from a source.");
+	ERR_FAIL_COND_MSG(track_get_key_count(p_track) > 0, "The track has keys of its own.");
+	if (p_channel >= 0) {
+		ERR_FAIL_COND_MSG(key_source.is_null(), "The animation has no key source.");
+		ERR_FAIL_INDEX(p_channel, key_source->get_channel_count());
+	}
+	*channel = MAX(p_channel, -1);
+	emit_changed();
+}
+
+int Animation::track_get_source_channel(int p_track) const {
+	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_track, tracks.size(), -1);
+	const int32_t *channel = _track_source_channel(p_track);
+	return channel ? *channel : -1;
+}
+
 void Animation::copy_track(int p_track, Ref<Animation> p_to_animation) {
 	ERR_FAIL_COND(p_to_animation.is_null());
 	ERR_FAIL_INDEX(p_track, get_track_count());
@@ -4084,6 +4167,16 @@ void Animation::copy_track(int p_track, Ref<Animation> p_to_animation) {
 	}
 	if (track_get_type(p_track) == TYPE_AUDIO) {
 		p_to_animation->audio_track_set_use_blend(dst_track, audio_track_is_use_blend(p_track));
+	}
+
+	const int channel = track_get_source_channel(p_track);
+	if (channel >= 0) {
+		if (p_to_animation->key_source != key_source) {
+			p_to_animation->set_key_source(key_source); // Refused when tracks there name channels of another one.
+		}
+		ERR_FAIL_COND_MSG(p_to_animation->key_source != key_source, "The other animation has tracks of another key source.");
+		p_to_animation->track_set_source_channel(dst_track, channel);
+		return;
 	}
 
 	for (int i = 0; i < track_get_key_count(p_track); i++) {
@@ -4256,6 +4349,7 @@ void Animation::clear() {
 	compression.bounds.clear();
 	compression.pages.clear();
 	compression.fps = 120;
+	key_source.unref();
 	emit_changed();
 }
 
@@ -5012,6 +5106,7 @@ struct AnimationCompressionBufferBitsRead {
 
 void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tolerance) {
 	ERR_FAIL_COND_MSG(compression.enabled, "This animation is already compressed");
+	ERR_FAIL_COND_MSG(key_source.is_valid(), "The keys of this animation are in a key source.");
 
 	p_split_tolerance = CLAMP(p_split_tolerance, 1.1, 8.0);
 	compression.pages.clear();
