@@ -232,6 +232,21 @@ void AnimationPlayer::_process_playback_data(PlaybackData &cd, double p_delta, f
 
 	cd.pos = next_pos;
 
+	if (step_listener && p_is_current) {
+		AnimationStepListener::Step step;
+		step.animation = *p_from->animation;
+		step.from = prev_pos;
+		step.to = next_pos;
+		step.delta = delta;
+		step.start = start;
+		step.end = end;
+		step.time = p_delta;
+		step.speed = speed;
+		step.started = p_started;
+		step.seeked = p_seeked;
+		step_listener->animation_stepped(step);
+	}
+
 	PlaybackInfo pi;
 	if (p_started) {
 		pi.time = prev_pos;
@@ -274,6 +289,17 @@ void AnimationPlayer::_blend_playback_data(double p_delta, bool p_started) {
 	if (!Math::is_zero_approx(p_delta)) {
 		c.seeked = false;
 		c.internal_seeked = false;
+	}
+
+	if (step_listener) {
+		for (const Blend &b : c.blend) {
+			if (b.data.animation_name != c.current.animation_name) {
+				const double fade = Math::abs(speed_scale * p_delta) / b.blend_time;
+				const bool last = fade > 0.0 && Animation::is_less_or_equal_approx(b.blend_left - fade, 0); // It is erased below.
+				const double seen = last ? p_delta * b.blend_left / fade : p_delta;
+				step_listener->animation_faded(*animation_set[b.data.animation_name].animation, b.data.pos, b.data.get_start_time(), b.data.get_end_time(), speed_scale * b.data.speed_scale, p_delta, seen);
+			}
+		}
 	}
 
 	// Second, process current animation to check if the animation end reached.

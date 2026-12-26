@@ -33,6 +33,28 @@
 #include "scene/animation/animation_mixer.h"
 #include "scene/resources/animation.h"
 
+// Told of the steps an AnimationPlayer makes in its clips; nothing may be played or sought from there.
+class AnimationStepListener {
+public:
+	struct Step {
+		const Animation *animation = nullptr;
+		double from = 0.0; // Where the clip stood.
+		double to = 0.0; // Where it stands now.
+		double delta = 0.0; // The clip time passed: not wrapped at a loop's end, but held at the ends of a clip without one.
+		double start = 0.0; // The section played.
+		double end = 0.0;
+		double time = 0.0; // The seconds passed, without any speed.
+		double speed = 0.0; // Clip time a second.
+		bool started = false; // The first step after play(): it stands at `from`.
+		bool seeked = false;
+	};
+	// A step of the clip that plays.
+	virtual void animation_stepped(const Step &p_step) = 0;
+	// Before it, a step of `p_time` seconds of another clip that fades out, and was seen for `p_seen` seconds of them.
+	virtual void animation_faded(const Animation *p_animation, double p_from, double p_start, double p_end, double p_speed, double p_time, double p_seen) = 0;
+	virtual ~AnimationStepListener() {}
+};
+
 class AnimationPlayer : public AnimationMixer {
 	GDCLASS(AnimationPlayer, AnimationMixer);
 
@@ -139,6 +161,7 @@ private:
 	float get_current_blend_amount();
 
 	bool playing = false;
+	AnimationStepListener *step_listener = nullptr;
 
 protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
@@ -250,6 +273,10 @@ public:
 	bool has_section() const;
 
 	virtual void advance(double p_time) override;
+
+	// One at a time, not owned: it takes itself away before it is freed.
+	void set_step_listener(AnimationStepListener *p_listener) { step_listener = p_listener; }
+	AnimationStepListener *get_step_listener() const { return step_listener; }
 
 	AnimationPlayer();
 	~AnimationPlayer();
