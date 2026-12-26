@@ -34,6 +34,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -55,6 +56,9 @@ public:
 
 	typedef Pair<ShaderRD *, RID> ShaderVersionPair;
 	typedef HashSet<ShaderVersionPair> ShaderVersionPairSet;
+
+	// Whether a worker thread loads or compiles a shader. Using a shader before that is done waits for it.
+	static bool is_any_compiling() { return variants_in_flight.get() > 0; }
 
 private:
 	//versions
@@ -96,7 +100,15 @@ private:
 	struct CompileData {
 		Version *version;
 		int group = 0;
+		bool cached = false;
 	};
+
+	// The variants of all shaders that worker threads still have to load or to compile.
+	static SafeNumeric<uint32_t> variants_in_flight;
+
+	// One variant of a group task: from the cache or compiled.
+	void _make_variant(uint32_t p_variant, CompileData p_data);
+	WorkerThreadPool::GroupID _make_variants(const CompileData &p_data, uint32_t p_count);
 
 	// Vector will have the size of SHADER_STAGE_MAX and unused stages will have empty strings.
 	void _compile_variant(uint32_t p_variant, CompileData p_data);

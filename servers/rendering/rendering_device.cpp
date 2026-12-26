@@ -5842,14 +5842,14 @@ RID RenderingDevice::raytracing_pipeline_create(Span<PipelineShader> p_raygen_sh
 	pipeline.miss_shader_count = p_miss_shaders.size();
 	pipeline.hit_group_count = p_hit_groups.size();
 
+	if (pipeline_cache_enabled) {
+		update_pipeline_cache();
+	}
+
 	// ===== Region 3: locked RID registration =====
 	RID id;
 	{
 		_THREAD_SAFE_METHOD_
-
-		if (pipeline_cache_enabled) {
-			update_pipeline_cache();
-		}
 
 		id = raytracing_pipeline_owner.make_rid(pipeline);
 #ifdef DEV_ENABLED
@@ -9351,18 +9351,23 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
+	if (p_closing && pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID) {
+		// Waited for without the lock, which the task takes. No other thread makes pipelines anymore.
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(pipeline_cache_save_task);
+		pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+	}
+
+	// Asked before the lock is taken: the driver can let this wait while other threads compile pipelines, and a frame waits for
+	// whoever holds the lock.
+	const size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
+
 	_THREAD_SAFE_METHOD_
 
 	{
 		bool still_saving = pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(pipeline_cache_save_task);
 		if (still_saving) {
-			if (p_closing) {
-				WorkerThreadPool::get_singleton()->wait_for_task_completion(pipeline_cache_save_task);
-				pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
-			} else {
-				// We can't save until the currently running save is done. We'll retry next time; worst case, we'll save when exiting.
-				return;
-			}
+			// We can't save until the currently running save is done. We'll retry next time; worst case, we'll save when exiting.
+			return;
 		}
 	}
 
@@ -9371,8 +9376,11 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	}
 
 	{
-		size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
 		ERR_FAIL_COND(!new_pipelines_cache_size);
+		if (new_pipelines_cache_size <= pipeline_cache_size) {
+			// Nothing new, or another thread asked later and was here first.
+			return;
+		}
 		if (new_pipelines_cache_size > pipeline_cache_max_size) {
 			// The driver cache is never pruned; serializing past 2 GiB overflows the cache format.
 			pipeline_cache_full = true;

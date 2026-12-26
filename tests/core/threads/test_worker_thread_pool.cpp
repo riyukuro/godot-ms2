@@ -173,4 +173,84 @@ TEST_CASE("[WorkerThreadPool] Run a yielding daemon as the only hope for other t
 	CHECK_MESSAGE(all_needed_yield, "All legit tasks should have needed the daemon yielding to run.");
 }
 
+struct PumpWaits {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("PumpWaits", 3);
+	SafeFlag busy[3], stop[3], pumping, yielded, go_on, waits, back, small_done, other_runs, other_stop;
+	Thread::ID pump_thread = 0, small_thread = 0, other_thread = 0;
+	WorkerThreadPool::TaskID awaited = WorkerThreadPool::INVALID_TASK_ID;
+
+	static bool until(const SafeFlag &p_flag, int p_msec) {
+		for (int i = 0; i < p_msec && !p_flag.is_set(); i++) {
+			OS::get_singleton()->delay_usec(1000);
+		}
+		return p_flag.is_set();
+	}
+
+	static void run_busy(uint64_t p_self, int p_i) {
+		PumpWaits *self = (PumpWaits *)p_self;
+		self->busy[p_i].set();
+		until(self->stop[p_i], 10000);
+	}
+	static void run_pump(uint64_t p_self) {
+		PumpWaits *self = (PumpWaits *)p_self;
+		self->pump_thread = Thread::get_caller_id();
+		self->pumping.set();
+		self->pool->yield();
+		self->yielded.set();
+		until(self->go_on, 10000);
+		self->waits.set();
+		self->pool->wait_for_task_completion(self->awaited);
+		self->back.set();
+	}
+	static void run_small(uint64_t p_self) {
+		PumpWaits *self = (PumpWaits *)p_self;
+		self->small_thread = Thread::get_caller_id();
+		self->small_done.set();
+	}
+	static void run_other(uint64_t p_self) {
+		PumpWaits *self = (PumpWaits *)p_self;
+		self->other_thread = Thread::get_caller_id();
+		self->other_runs.set();
+		until(self->other_stop, 10000);
+	}
+};
+
+TEST_CASE("[WorkerThreadPool] A pump task that worked on another task takes no second pump task") {
+	PumpWaits w;
+	const uint64_t self = (uint64_t)&w;
+	LocalVector<WorkerThreadPool::TaskID> tasks;
+	// Both other threads are busy, so the yielding pump has to do the small task.
+	for (int i = 0; i < 2; i++) {
+		tasks.push_back(w.pool->add_task(callable_mp_static(&PumpWaits::run_busy).bind(self, i), true));
+		CHECK(PumpWaits::until(w.busy[i], 5000));
+	}
+	WorkerThreadPool::TaskID pump = w.pool->add_task(callable_mp_static(&PumpWaits::run_pump).bind(self), true, "", true);
+	tasks.push_back(pump);
+	CHECK(PumpWaits::until(w.pumping, 5000));
+	tasks.push_back(w.pool->add_task(callable_mp_static(&PumpWaits::run_small).bind(self), true));
+	CHECK(PumpWaits::until(w.small_done, 5000));
+	CHECK_MESSAGE(w.small_thread == w.pump_thread, "The yielding pump works on another task.");
+	w.pool->notify_yield_over(pump);
+	CHECK(PumpWaits::until(w.yielded, 5000));
+
+	// The pump waits for a task that a thread of the others works on.
+	w.stop[0].set();
+	w.awaited = w.pool->add_task(callable_mp_static(&PumpWaits::run_busy).bind(self, 2), true);
+	CHECK(PumpWaits::until(w.busy[2], 5000));
+	w.go_on.set();
+	CHECK(PumpWaits::until(w.waits, 5000));
+	tasks.push_back(w.pool->add_task(callable_mp_static(&PumpWaits::run_other).bind(self), true, "", true));
+	OS::get_singleton()->delay_usec(50000);
+	w.stop[2].set();
+	CHECK_MESSAGE(PumpWaits::until(w.back, 2000), "The pump goes on when what it waits for is done.");
+	CHECK_MESSAGE(PumpWaits::until(w.other_runs, 2000), "The other pump gets a thread.");
+	CHECK_MESSAGE(w.other_thread != w.pump_thread, "A thread has one pump task.");
+
+	w.other_stop.set();
+	w.stop[1].set();
+	for (WorkerThreadPool::TaskID task : tasks) {
+		w.pool->wait_for_task_completion(task);
+	}
+}
+
 } // namespace TestWorkerThreadPool

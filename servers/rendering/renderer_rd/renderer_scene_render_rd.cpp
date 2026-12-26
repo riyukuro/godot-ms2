@@ -1928,6 +1928,9 @@ BitField<RSE::RenderingNotReadyReason> RendererSceneRenderRD::get_not_ready_reas
 	if (pipeline_hash_map_rd_compilations_in_flight.get() > 0) {
 		reasons.set_flag(RSE::RENDERING_NOT_READY_PIPELINE_COMPILATION);
 	}
+	if (ShaderRD::is_any_compiling()) {
+		reasons.set_flag(RSE::RENDERING_NOT_READY_SHADER_COMPILATION);
+	}
 	return reasons;
 }
 

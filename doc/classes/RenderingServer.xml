@@ -6537,6 +6537,9 @@
 		<constant name="RENDERING_NOT_READY_RT_STALE_GEOMETRY" value="8" enum="RenderingNotReadyReason" is_bitfield="true">
 			The last frame path traced some dynamic geometry (particles, billboards) at an older state because of the dynamic update budgets.
 		</constant>
+		<constant name="RENDERING_NOT_READY_SHADER_COMPILATION" value="16" enum="RenderingNotReadyReason" is_bitfield="true">
+			Shaders are loaded from the shader cache or compiled in the background. Drawing with one of them before that is done waits for it.
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>
