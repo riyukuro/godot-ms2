@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <type_traits>
 #include <vector>
 
@@ -302,10 +303,17 @@ static void each(const Stream &s, const Component &c, Use use) {
 	}
 }
 
-struct Mesh {
-	std::vector<float> floats[PART_WEIGHTS + 1];
+struct Parts {
+	std::vector<float> floats[PART_WEIGHTS + 1], targets, target_weights;
 	std::vector<int32_t> joints, index;
+};
+
+struct Mesh {
+	std::shared_ptr<const Parts> parts;
+	std::vector<float> weighted; // positions of its own in place of the parts'
 	Info info;
+
+	const std::vector<float> &positions() const { return weighted.empty() ? parts->floats[PART_POSITION] : weighted; }
 };
 
 struct Layout {
@@ -575,7 +583,7 @@ static bool read_index(const Layout &l, const std::vector<Region> &vertex_region
 	return true;
 }
 
-static const char *read_skin(const Layout &l, const Request &q, const std::vector<Region> &vertex_regions, int32_t vertices, Mesh &o, Info &info) {
+static const char *read_skin(const Layout &l, const Request &q, const std::vector<Region> &vertex_regions, int32_t vertices, Parts &o, Info &info) {
 	std::vector<int32_t> bones;
 	if (const Component *c = l.find("BONE_PALETTE")) {
 		const Stream &s = l.streams[c->stream];
@@ -663,7 +671,7 @@ static const char *read_skin(const Layout &l, const Request &q, const std::vecto
 }
 
 // Takes the faces with a vertex that is not finite out; their vertices go to one that is used, out of the mesh's box.
-static bool drop_invalid(Mesh &o, bool lines) {
+static bool drop_invalid(Parts &o, bool lines) {
 	std::vector<float> &p = o.floats[PART_POSITION];
 	std::vector<uint8_t> bad;
 	for (size_t i = 0; i < p.size(); i++) {
@@ -709,6 +717,59 @@ static bool drop_invalid(Mesh &o, bool lines) {
 	return kept > 0;
 }
 
+// The first target and each other one times its weight; a weight too small to show counts as none.
+static void add_targets(const std::vector<float> &targets, const float *weights, size_t count, std::vector<float> &out) {
+	const size_t n = targets.size() / count;
+	out.resize(n);
+	for (size_t i = 0; i < n; i++) {
+		double v = targets[i];
+		for (size_t t = 1; t < count; t++) {
+			if (std::abs(weights[t]) >= 0.001f) {
+				v += double(weights[t]) * double(targets[t * n + i]);
+			}
+		}
+		out[i] = float(v);
+	}
+}
+
+static void read_targets(const Layout &l, const Request &q, int32_t vertices, Parts &o) {
+	const size_t count = size_t(q.targets), n = size_t(vertices) * 3;
+	if (q.targets < 2 || q.targets > MAX_STREAMS || !q.weights) {
+		return;
+	}
+	for (size_t t = 0; t < count; t++) {
+		const Component *c = l.find("MORPH_POSITION", uint32_t(t));
+		if (!c || c->width != 3 || l.streams[c->stream].count != vertices) {
+			return;
+		}
+	}
+	std::vector<float> weights, targets, one;
+	read_floats(l, l.find("MORPHWEIGHTS"), weights);
+	if (weights.size() < count) {
+		return;
+	}
+	weights.resize(count);
+	for (size_t t = 0; t < count; t++) {
+		if (!std::isnan(q.weights[t])) {
+			weights[t] = q.weights[t];
+		}
+	}
+	targets.reserve(n * count);
+	for (size_t t = 0; t < count; t++) {
+		read_floats(l, l.find("MORPH_POSITION", uint32_t(t)), one);
+		targets.insert(targets.end(), one.begin(), one.end());
+	}
+	if (q.flags & REQUEST_FIRST_TARGET) {
+		o.floats[PART_POSITION].assign(targets.begin(), targets.begin() + n);
+	} else {
+		add_targets(targets, weights.data(), count, o.floats[PART_POSITION]);
+	}
+	o.target_weights = std::move(weights);
+	if (q.flags & REQUEST_KEEP_TARGETS) {
+		o.targets = std::move(targets);
+	}
+}
+
 static Mesh *mesh_read(const File *file, const Request *request, Info *info, char *error, int32_t error_size) {
 	*info = Info();
 	auto fail = [&](const char *why) {
@@ -734,9 +795,12 @@ static Mesh *mesh_read(const File *file, const Request *request, Info *info, cha
 	if (vertices > MAX_VERTICES) {
 		return fail("too many vertices");
 	}
-	Mesh o;
+	Parts o;
 	auto pick = [&](const char *plain, const char *bind) { return skinned ? l.find2(bind, plain) : l.find2(plain, bind); };
 	read_floats(l, cp, o.floats[PART_POSITION]);
+	if (!skinned) {
+		read_targets(l, *request, vertices, o);
+	}
 	read_directions(l, pick("NORMAL", "NORMAL_BP"), vertices, o.floats[PART_NORMAL]);
 	read_directions(l, pick("TANGENT", "TANGENT_BP"), vertices, o.floats[PART_TANGENT]);
 	read_directions(l, pick("BINORMAL", "BINORMAL_BP"), vertices, o.floats[PART_BINORMAL]);
@@ -823,23 +887,51 @@ static Mesh *mesh_read(const File *file, const Request *request, Info *info, cha
 	}
 	info->counts[PART_JOINTS] = int32_t(o.joints.size());
 	info->counts[PART_INDEX] = int32_t(o.index.size());
-	o.info = *info;
-	return new Mesh(std::move(o));
+	info->counts[PART_TARGETS] = int32_t(o.targets.size());
+	info->counts[PART_TARGET_WEIGHTS] = int32_t(o.target_weights.size());
+	return new Mesh{ std::make_shared<const Parts>(std::move(o)), {}, *info };
 }
 
 static const void *mesh_part(const Mesh *mesh, int32_t part) {
-	if (part == PART_JOINTS) {
-		return mesh->joints.data();
+	const Parts &o = *mesh->parts;
+	switch (part) {
+		case PART_POSITION:
+			return mesh->positions().data();
+		case PART_JOINTS:
+			return o.joints.data();
+		case PART_INDEX:
+			return o.index.data();
+		case PART_TARGETS:
+			return o.targets.data();
+		case PART_TARGET_WEIGHTS:
+			return o.target_weights.data();
+		default:
+			return part > PART_POSITION && part <= PART_WEIGHTS ? o.floats[part].data() : nullptr;
 	}
-	if (part == PART_INDEX) {
-		return mesh->index.data();
+}
+
+static Mesh *mesh_weighted(const Mesh *mesh, float weight, Info *info) {
+	const Parts &o = *mesh->parts;
+	if (o.targets.empty()) {
+		return nullptr;
 	}
-	return part >= 0 && part <= PART_WEIGHTS ? mesh->floats[part].data() : nullptr;
+	Mesh *made = new Mesh{ mesh->parts, {}, mesh->info };
+	const std::vector<float> weights(o.target_weights.size(), weight);
+	add_targets(o.targets, weights.data(), weights.size(), made->weighted);
+	// a target that is no number at a vertex: the vertex stays where the mesh has it, as its faces may be gone already
+	std::vector<float> &p = made->weighted;
+	for (size_t i = 0; i + 2 < p.size(); i += 3) {
+		if (!std::isfinite(p[i]) || !std::isfinite(p[i + 1]) || !std::isfinite(p[i + 2])) {
+			memcpy(&p[i], &o.floats[PART_POSITION][i], 12);
+		}
+	}
+	*info = made->info;
+	return made;
 }
 
 static void mesh_joints(const Mesh *mesh, uint8_t *used, int32_t count) {
-	const std::vector<float> &w = mesh->floats[PART_WEIGHTS];
-	const std::vector<int32_t> &j = mesh->joints;
+	const std::vector<float> &w = mesh->parts->floats[PART_WEIGHTS];
+	const std::vector<int32_t> &j = mesh->parts->joints;
 	bool any = false;
 	for (size_t i = 0; i < j.size(); i++) {
 		if (w[i] != 0 && j[i] >= 0 && j[i] < count) {
@@ -853,8 +945,8 @@ static void mesh_joints(const Mesh *mesh, uint8_t *used, int32_t count) {
 }
 
 static void mesh_boxes(const Mesh *mesh, const int32_t *map, int32_t map_count, float *boxes, uint8_t *any) {
-	const std::vector<float> &p = mesh->floats[PART_POSITION], &w = mesh->floats[PART_WEIGHTS];
-	const std::vector<int32_t> &j = mesh->joints;
+	const std::vector<float> &p = mesh->positions(), &w = mesh->parts->floats[PART_WEIGHTS];
+	const std::vector<int32_t> &j = mesh->parts->joints;
 	const auto grow = [&](int32_t entry, const float *v) {
 		float *b = boxes + size_t(entry) * 6;
 		if (!any[entry]) {
@@ -884,7 +976,7 @@ static void mesh_boxes(const Mesh *mesh, const int32_t *map, int32_t map_count, 
 
 const Api *api() {
 	static const Api a = {
-		2, int32_t(sizeof(Request)), open_file, [](File *f) { delete f; }, block_at, mesh_read, mesh_part, [](const Mesh *m, Info *i) { *i = m->info; }, [](Mesh *m) { delete m; }, mesh_joints, mesh_boxes
+		3, int32_t(sizeof(Request)), open_file, [](File *f) { delete f; }, block_at, mesh_read, mesh_part, [](const Mesh *m, Info *i) { *i = m->info; }, [](Mesh *m) { delete m; }, mesh_joints, mesh_boxes, mesh_weighted
 	};
 	return &a;
 }

@@ -46,6 +46,8 @@ struct Mesh;
 enum RequestFlags {
 	REQUEST_SKINNED = 1, // the mesh has a skin: the bind pose streams first, joints and weights read
 	REQUEST_TO_ROOT = 2, // positions and directions go through to_root
+	REQUEST_FIRST_TARGET = 4, // the positions are the first target alone, whatever the weights
+	REQUEST_KEEP_TARGETS = 8, // the targets stay with the mesh (PART_TARGETS, mesh_weighted)
 };
 
 struct Request {
@@ -54,7 +56,10 @@ struct Request {
 	double rotation[9], position[3], scale; // to_root: row-major for column vectors
 	const int32_t *joints; // the number each bone of the skin has for the game
 	int32_t joint_count;
-	int32_t reserved;
+	// A mesh without a skin whose positions are a sum of targets: the first one, and each other one times its weight. Files name the
+	// targets MORPH_POSITION and number them. A mesh that has not all of them, or no weights, keeps its stored positions.
+	int32_t targets; // how many, 0: none
+	const float *weights; // one for each target, the first of no use; not a number: the weight the file has
 };
 
 enum MeshParts {
@@ -70,6 +75,8 @@ enum MeshParts {
 	PART_WEIGHTS, // 4, sum 1
 	PART_JOINTS, // 4 int32
 	PART_INDEX, // int32: triangles (or lines) in the file's winding
+	PART_TARGETS, // 3 a vertex for each target, one target after the other; the first is whole, the others are offsets
+	PART_TARGET_WEIGHTS, // one a target; there whenever the targets were found
 	PART_COUNT,
 };
 
@@ -84,7 +91,6 @@ enum InfoFlags {
 struct Info {
 	int32_t vertices, flags;
 	int32_t counts[PART_COUNT]; // elements (floats or int32) of each part, 0: the mesh has none
-	int32_t reserved;
 };
 
 struct FileInfo {
@@ -109,6 +115,9 @@ struct Api {
 	// Grows the box (lowest x, y, z, highest x, y, z) of each entry by the vertices it moves: a vertex belongs to map[joint] for each
 	// joint it has a weight on, every vertex of a mesh without a skin to map[0]. any[entry] tells that a box holds something.
 	void (*mesh_boxes)(const Mesh *mesh, const int32_t *map, int32_t map_count, float *boxes, uint8_t *any);
+	// The same mesh with its positions at one weight for every target but the first; the rest is shared, and either may be freed first.
+	// Null when the mesh kept no targets.
+	Mesh *(*mesh_weighted)(const Mesh *mesh, float weight, Info *info);
 };
 
 const Api *api();
