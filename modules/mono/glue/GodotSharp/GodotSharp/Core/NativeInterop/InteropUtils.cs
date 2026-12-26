@@ -36,10 +36,13 @@ namespace Godot.NativeInterop
 
             object target = gcHandlePtr != IntPtr.Zero ? GCHandle.FromIntPtr(gcHandlePtr).Target : null;
 
-            if (target != null)
-                return (GodotObject)target;
+            // Another thread may have freed the handle since it was read, and its value may have been handed out again
+            // for another object: only an instance of this very object counts.
+            if (target is GodotObject instance && instance.NativePtr == unmanaged)
+                return instance;
 
-            // If the native instance binding GC handle target was collected, create a new one
+            // If the native instance binding GC handle target was collected, or is not to be trusted, take the
+            // instance another thread made meanwhile or create a new one
 
             gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed(
                 unmanaged, gcHandlePtr);

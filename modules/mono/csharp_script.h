@@ -392,6 +392,12 @@ class CSharpInstance : public ScriptInstance {
 	 */
 	bool _internal_new_managed();
 
+	/*
+	 * Replaces the GC handle by a weak or a strong one. Call it with the script_gchandle_release_mutex held.
+	 * If false is returned, the managed instance was collected and the handle is released.
+	 */
+	bool _swap_gchandle(bool p_weak);
+
 	// Do not use unless you know what you are doing
 	static CSharpInstance *create_for_managed_type(Object *p_owner, CSharpScript *p_script, const MonoGCHandleData &p_gchandle);
 
@@ -403,6 +409,8 @@ public:
 	_FORCE_INLINE_ bool is_destructing_script_instance() { return destructing_script_instance; }
 
 	_FORCE_INLINE_ GCHandleIntPtr get_gchandle_intptr() { return gchandle.get_intptr(); }
+	// For a caller that turns the owner into its managed instance and holds a reference to the owner.
+	GCHandleIntPtr get_gchandle_for_managed();
 
 	Object *get_owner() override;
 
@@ -515,6 +523,8 @@ public:
 	static void *get_instance_binding(Object *p_object);
 	static void *get_existing_instance_binding(Object *p_object);
 	static void *get_instance_binding_with_setup(Object *p_object);
+	// The handle of the object's managed instance, a new one if there is none or it was collected.
+	static GCHandleIntPtr renew_instance_binding(Object *p_object);
 	static bool has_instance_binding(Object *p_object);
 
 	const Mutex &get_language_bind_mutex() {
