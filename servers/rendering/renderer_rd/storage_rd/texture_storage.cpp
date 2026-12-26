@@ -4563,11 +4563,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 
 	if (rt->texture.is_null()) {
 		//create a placeholder until updated
-		rt->texture = texture_allocate();
-		texture_2d_placeholder_initialize(rt->texture);
-		Texture *tex = get_texture(rt->texture);
-		tex->is_render_target = true;
-		tex->path = "Render Target (Internal)";
+		rt->texture = render_target_texture_create();
 	}
 
 	_clear_render_target(rt);
@@ -4713,8 +4709,22 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 	}
 }
 
+RID TextureStorage::render_target_texture_create() {
+	RID texture = texture_allocate();
+	texture_2d_placeholder_initialize(texture);
+	Texture *tex = get_texture(texture);
+	tex->is_render_target = true;
+	tex->path = "Render Target (Internal)";
+	return texture;
+}
+
 RID TextureStorage::render_target_create() {
+	return render_target_create_with_texture(RID());
+}
+
+RID TextureStorage::render_target_create_with_texture(RID p_texture) {
 	RenderTarget render_target;
+	render_target.texture = p_texture;
 
 	render_target.was_used = false;
 	render_target.clear_requested = false;

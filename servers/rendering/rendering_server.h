@@ -554,6 +554,9 @@ public:
 	/* VIEWPORT API */
 
 	virtual RID viewport_create() = 0;
+	// Also gives the id of the viewport's texture (`viewport_get_texture`), without waiting for the render thread where the
+	// renderer can create resources on any thread.
+	virtual RID viewport_create_with_texture(RID &r_texture) = 0;
 
 #ifndef XR_DISABLED
 	virtual void viewport_set_use_xr(RID p_viewport, bool p_use_xr) = 0;

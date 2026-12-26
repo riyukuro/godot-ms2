@@ -889,6 +889,8 @@ public:
 	bool owns_render_target(RID p_rid) const { return render_target_owner.owns(p_rid); }
 
 	virtual RID render_target_create() override;
+	virtual RID render_target_texture_create() override;
+	virtual RID render_target_create_with_texture(RID p_texture) override;
 	virtual void render_target_free(RID p_rid) override;
 
 	virtual void render_target_set_position(RID p_render_target, int p_x, int p_y) override;

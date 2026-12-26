@@ -224,6 +224,7 @@ private:
 public:
 	RID viewport_allocate();
 	void viewport_initialize(RID p_rid);
+	void viewport_initialize_with_texture(RID p_rid, RID p_texture);
 
 #ifndef XR_DISABLED
 	void viewport_set_use_xr(RID p_viewport, bool p_use_xr);

@@ -151,6 +151,10 @@ public:
 	/* RENDER TARGET */
 
 	virtual RID render_target_create() = 0;
+	// The texture of a render target that is yet to be made, for a caller on another thread that needs its id at once. Only
+	// asked of a renderer that can create resources on any thread; `render_target_create_with_texture` then takes it over.
+	virtual RID render_target_texture_create() { return RID(); }
+	virtual RID render_target_create_with_texture(RID p_texture) { return render_target_create(); }
 	virtual void render_target_free(RID p_rid) = 0;
 
 	virtual void render_target_set_position(RID p_render_target, int p_x, int p_y) = 0; // Q change input to const Point2i &p_position ?

@@ -756,6 +756,18 @@ public:
 
 	FUNCRIDSPLIT(viewport)
 
+	virtual RID viewport_create_with_texture(RID &r_texture) override {
+		if (Thread::get_caller_id() == server_thread || !RSG::rasterizer->can_create_resources_async()) {
+			RID viewport = viewport_create();
+			r_texture = viewport_get_texture(viewport);
+			return viewport;
+		}
+		RID viewport = RSG::viewport->viewport_allocate();
+		r_texture = RSG::texture_storage->render_target_texture_create();
+		command_queue.push(RSG::viewport, &RendererViewport::viewport_initialize_with_texture, viewport, r_texture);
+		return viewport;
+	}
+
 #ifndef XR_DISABLED
 	FUNC2(viewport_set_use_xr, RID, bool)
 #endif // XR_DISABLED

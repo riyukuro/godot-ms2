@@ -5653,8 +5653,7 @@ Viewport::Viewport() {
 	world_2d.instantiate();
 	world_2d->register_viewport(this);
 
-	viewport = RenderingServer::get_singleton()->viewport_create();
-	texture_rid = RenderingServer::get_singleton()->viewport_get_texture(viewport);
+	viewport = RenderingServer::get_singleton()->viewport_create_with_texture(texture_rid);
 
 	default_texture.instantiate();
 	default_texture->vp = this;
