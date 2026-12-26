@@ -47,6 +47,7 @@ public:
 		SURFACE_COLOR = 2, // the vertex colours as COLOR
 		SURFACE_SKIN = 4, // bones and weights: a vertex' joint is joint_map[joint]
 		SURFACE_ON_BONE = 8, // every vertex moves with bone joint_map[0]
+		SURFACE_SHARED = 16, // may lie in vertex and index buffers it shares with other meshes
 	};
 
 	struct SurfaceRequest {

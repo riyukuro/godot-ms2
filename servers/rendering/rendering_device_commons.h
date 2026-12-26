@@ -1043,6 +1043,8 @@ public:
 		SUPPORTS_SHADER_DEVICE_CLOCK,
 		SUPPORTS_VERTEX_PIPELINE_STORES,
 		SUPPORTS_RAYTRACING_INVOCATION_REORDER,
+		// Indirect calls with several draws and a first instance, and shaders that pick a texture of an unbounded array per draw.
+		SUPPORTS_DRAW_TABLES,
 	};
 
 	enum SubgroupOperations {

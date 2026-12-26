@@ -197,7 +197,12 @@ enum ArrayFormat : uint64_t {
 	// compute shaders. Required to write into them from a compute pipeline through the RIDs
 	// returned by `mesh_surface_get_vertex_buffer_rd_rid` and friends.
 	ARRAY_FLAG_USE_STORAGE_BUFFER = 1 << (ARRAY_COMPRESS_FLAGS_BASE + 5),
-	// We leave enough room for up to 4 more compression flags.
+
+	// The surface may share vertex and index buffers with others of its format, which lets the renderer merge their
+	// draws. For meshes without skeleton, blend shapes and LODs whose buffers nobody asks for; ignored where the device
+	// or the renderer has no use for it.
+	ARRAY_FLAG_SHARED_BUFFERS = 1ULL << (ARRAY_COMPRESS_FLAGS_BASE + 6),
+	// We leave enough room for up to 3 more compression flags.
 
 	ARRAY_FLAG_FORMAT_VERSION_BASE = ARRAY_COMPRESS_FLAGS_BASE + 10,
 	ARRAY_FLAG_FORMAT_VERSION_SHIFT = ARRAY_FLAG_FORMAT_VERSION_BASE,

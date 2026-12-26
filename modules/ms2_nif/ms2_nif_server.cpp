@@ -144,7 +144,8 @@ Ref<ArrayMesh> MS2NifServer::make_mesh(int64_t p_request) {
 	}
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
-	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	const uint64_t format = (q->flags & SURFACE_SHARED) ? uint64_t(RSE::ARRAY_FLAG_SHARED_BUFFERS) : 0;
+	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), BitField<Mesh::ArrayFormat>(format));
 	return mesh->get_surface_count() ? mesh : Ref<ArrayMesh>();
 }
 

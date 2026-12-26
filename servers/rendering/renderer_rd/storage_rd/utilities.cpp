@@ -252,6 +252,7 @@ String Utilities::get_captured_timestamp_name(uint32_t p_index) const {
 void Utilities::update_dirty_resources() {
 	MaterialStorage::get_singleton()->_update_global_shader_uniforms(); //must do before materials, so it can queue them for update
 	MaterialStorage::get_singleton()->_update_queued_materials();
+	MeshStorage::get_singleton()->mesh_pool_flush();
 	MeshStorage::get_singleton()->_update_dirty_multimeshes();
 	MeshStorage::get_singleton()->_update_dirty_skeletons();
 	TextureStorage::get_singleton()->decal_atlas_redraw_textures();
@@ -262,6 +263,11 @@ void Utilities::update_dirty_resources() {
 bool Utilities::has_os_feature(const String &p_feature) const {
 	if (!RD::get_singleton()) {
 		return false;
+	}
+
+	// The scene renderer merges draws: render_mode material_table and ARRAY_FLAG_SHARED_BUFFERS have an effect.
+	if (p_feature == "draw_tables") {
+		return RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_TABLES);
 	}
 
 	if (p_feature == "rgtc" && RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_BC5_UNORM_BLOCK, RD::TEXTURE_USAGE_SAMPLING_BIT)) {

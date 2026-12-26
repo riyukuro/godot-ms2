@@ -34,6 +34,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/renderer_rd/mesh_pool.h"
 #include "servers/rendering/renderer_rd/shaders/skeleton.glsl.gen.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/mesh_storage.h"
@@ -78,6 +79,8 @@ private:
 		struct Surface {
 			RSE::PrimitiveType primitive = RSE::PRIMITIVE_POINTS;
 			uint64_t format = 0;
+
+			MeshPool::Slice slice; // With a page, the buffers below belong to it and are read from the slice on.
 
 			uint32_t vertex_count = 0;
 			RID vertex_buffer;
@@ -214,6 +217,11 @@ private:
 		MeshInstance() :
 				weight_update_list(this), array_update_list(this) {}
 	};
+
+	mutable MeshPool mesh_pool;
+	bool mesh_pool_enabled = false;
+	bool _mesh_surface_allocate_slice(Mesh::Surface *s, const RenderingServerTypes::SurfaceData &p_surface);
+	void _mesh_pool_generate_version(MeshPool::Page::Version &r_version, const MeshPool::Page *p_page, uint64_t p_input_mask, bool p_input_motion_vectors);
 
 	RD::VertexFormatID _mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis = nullptr, uint32_t p_current_buffer = 0, uint32_t p_previous_buffer = 0);
@@ -491,6 +499,31 @@ public:
 	_FORCE_INLINE_ Vector4 mesh_surface_get_uv_scale(void *p_surface) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->uv_scale;
+	}
+
+	// The place of a surface in the shared buffers, null when it has its own. Valid as long as the surface.
+	_FORCE_INLINE_ const MeshPool::Slice *mesh_surface_get_slice(void *p_surface) const {
+		const Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		return s->slice.page ? &s->slice : nullptr;
+	}
+
+	void mesh_pool_flush() { mesh_pool.flush(); }
+	uint32_t mesh_pool_get_page_count() const { return mesh_pool.get_page_count(); }
+
+	// As mesh_surface_get_vertex_arrays_and_format, for draws that give the vertex offset of their slice. Render thread.
+	_FORCE_INLINE_ void mesh_pool_get_vertex_arrays_and_format(MeshPool::Page *p_page, uint64_t p_input_mask, bool p_input_motion_vectors, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
+		for (const MeshPool::Page::Version &version : p_page->versions) {
+			if (version.input_mask == p_input_mask && version.motion_vectors == p_input_motion_vectors) {
+				r_vertex_array_rd = version.vertex_array;
+				r_vertex_format = version.vertex_format;
+				return;
+			}
+		}
+		MeshPool::Page::Version version;
+		_mesh_pool_generate_version(version, p_page, p_input_mask, p_input_motion_vectors);
+		p_page->versions.push_back(version);
+		r_vertex_array_rd = version.vertex_array;
+		r_vertex_format = version.vertex_format;
 	}
 
 	// Get the vertex buffer RID for raytracing device address access.

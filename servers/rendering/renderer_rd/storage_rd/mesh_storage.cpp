@@ -46,6 +46,14 @@ MeshStorage *MeshStorage::get_singleton() {
 MeshStorage::MeshStorage() {
 	singleton = this;
 
+	mesh_pool_enabled = RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_TABLES);
+	if (rt_build_inputs_enabled()) {
+		BitField<RD::BufferCreationBits> bits = RD::BUFFER_CREATION_AS_STORAGE_BIT;
+		bits.set_flag(RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT);
+		bits.set_flag(RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+		mesh_pool.set_buffer_bits(bits);
+	}
+
 	default_rd_storage_buffer = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4);
 
 	//default rd buffers
@@ -196,6 +204,8 @@ bool MeshStorage::rt_build_inputs_enabled() {
 }
 
 MeshStorage::~MeshStorage() {
+	mesh_pool.clear();
+
 	//def buffers
 	for (int i = 0; i < DEFAULT_RD_BUFFER_MAX; i++) {
 		RD::get_singleton()->free_rid(mesh_default_rd_buffers[i]);
@@ -398,7 +408,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		requested_storage_flag.set_flag(RD::BUFFER_CREATION_AS_STORAGE_BIT);
 	}
 
-	if (new_surface.vertex_data.size()) {
+	const bool in_pool = _mesh_surface_allocate_slice(s, new_surface);
+
+	if (!in_pool && new_surface.vertex_data.size()) {
 		// If we have an uncompressed surface that contains normals, but not tangents, we need to differentiate the array
 		// from a compressed array in the shader. To do so, we allow the normal to read 4 components out of the buffer
 		// But only give it 2 components per normal. So essentially, each vertex reads the next normal in normal.zw.
@@ -418,22 +430,22 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		}
 	}
 
-	if (new_surface.attribute_data.size()) {
+	if (!in_pool && new_surface.attribute_data.size()) {
 		s->attribute_buffer = RD::get_singleton()->vertex_buffer_create(new_surface.attribute_data.size(), new_surface.attribute_data, requested_storage_flag);
 		s->attribute_buffer_size = new_surface.attribute_data.size();
 	}
-	if (new_surface.skin_data.size()) {
+	if (!in_pool && new_surface.skin_data.size()) {
 		s->skin_buffer = RD::get_singleton()->vertex_buffer_create(new_surface.skin_data.size(), new_surface.skin_data, as_storage_flag);
 		s->skin_buffer_size = new_surface.skin_data.size();
 	}
 
 	s->vertex_count = new_surface.vertex_count;
 
-	if (new_surface.format & RSE::ARRAY_FORMAT_BONES) {
+	if ((new_surface.format & RSE::ARRAY_FORMAT_BONES) && !in_pool) {
 		mesh->has_bone_weights = true;
 	}
 
-	if (new_surface.index_count) {
+	if (!in_pool && new_surface.index_count) {
 		bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
 
 		s->index_buffer = RD::get_singleton()->index_buffer_create(new_surface.index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, new_surface.index_data, false, requested_storage_flag);
@@ -470,7 +482,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		s->blend_shape_buffer_size = new_surface.blend_shape_data.size();
 	}
 
-	if (use_as_storage) {
+	if (use_as_storage && !in_pool) {
 		Vector<RD::Uniform> uniforms;
 		{
 			RD::Uniform u;
@@ -540,6 +552,19 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
+	if (s.slice.page) {
+		// The buffers stay with their page; what was made for this surface alone goes.
+		for (uint32_t i = 0; i < s.version_count; i++) {
+			RD::get_singleton()->free_rid(s.versions[i].vertex_array);
+		}
+		RD::get_singleton()->free_rid(s.index_array);
+		mesh_pool.free(s.slice);
+		s.vertex_buffer = RID();
+		s.attribute_buffer = RID();
+		s.skin_buffer = RID();
+		s.index_buffer = RID();
+	}
+
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
 	}
@@ -601,7 +626,23 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	const MeshPool::Slice &slice = mesh->surfaces[p_surface]->slice;
+	if (slice.page) {
+		// The positions and the rest of a surface lie in two places of the page.
+		mesh_pool.flush();
+		const MeshPool::Layout &layout = slice.page->layout;
+		const uint64_t split = uint64_t(layout.position_stride) * slice.vertex_count;
+		ERR_FAIL_COND(p_offset + data_size > split + uint64_t(layout.normal_stride) * slice.vertex_count);
+		const uint64_t in_positions = uint64_t(p_offset) < split ? MIN(data_size, split - p_offset) : 0;
+		if (in_positions > 0) {
+			RD::get_singleton()->buffer_update(slice.page->vertex_buffer, layout.position_stride * slice.vertex + p_offset, in_positions, r);
+		}
+		if (in_positions < data_size) {
+			RD::get_singleton()->buffer_update(slice.page->vertex_buffer, slice.page->normal_offset() + layout.normal_stride * slice.vertex + (p_offset + in_positions - split), data_size - in_positions, r + in_positions);
+		}
+	} else {
+		RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	}
 
 	// Invalidate RT cache for this surface.
 	mesh->surfaces[p_surface]->rt_invalidation_counter = _next_rt_invalidation_counter();
@@ -617,6 +658,12 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	const MeshPool::Slice &slice = mesh->surfaces[p_surface]->slice;
+	if (slice.page) {
+		mesh_pool.flush();
+		ERR_FAIL_COND(p_offset + data_size > uint64_t(slice.page->layout.attribute_stride) * slice.vertex_count);
+		p_offset += slice.page->layout.attribute_stride * slice.vertex;
+	}
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
 
 	// Invalidate RT cache for this surface (attributes include UVs).
@@ -633,6 +680,12 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	const MeshPool::Slice &slice = mesh->surfaces[p_surface]->slice;
+	if (slice.page) {
+		mesh_pool.flush();
+		ERR_FAIL_COND(p_offset + data_size > uint64_t(slice.page->layout.skin_stride) * slice.vertex_count);
+		p_offset += slice.page->layout.skin_stride * slice.vertex;
+	}
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->skin_buffer, p_offset, data_size, r);
 
 	// Invalidate RT cache for this surface (skinned meshes need BLAS rebuild).
@@ -649,6 +702,12 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	const MeshPool::Slice &slice = mesh->surfaces[p_surface]->slice;
+	if (slice.page) {
+		mesh_pool.flush();
+		ERR_FAIL_COND(p_offset + data_size > uint64_t(sizeof(uint16_t)) * slice.index_count);
+		p_offset += sizeof(uint16_t) * slice.index;
+	}
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
 
 	// Invalidate RT cache for this surface.
@@ -710,6 +769,31 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
+	if (s.slice.page) {
+		RD *rd = RD::get_singleton();
+		const MeshPool::Page &page = *s.slice.page;
+		const MeshPool::Layout &layout = page.layout;
+		mesh_pool.flush();
+		sd.vertex_data = rd->buffer_get_data(page.vertex_buffer, layout.position_stride * s.slice.vertex, layout.position_stride * s.vertex_count);
+		if (layout.normal_stride > 0) {
+			sd.vertex_data.append_array(rd->buffer_get_data(page.vertex_buffer, page.normal_offset() + layout.normal_stride * s.slice.vertex, layout.normal_stride * s.vertex_count));
+		}
+		if (layout.attribute_stride > 0) {
+			sd.attribute_data = rd->buffer_get_data(page.attribute_buffer, layout.attribute_stride * s.slice.vertex, layout.attribute_stride * s.vertex_count);
+		}
+		if (layout.skin_stride > 0) {
+			sd.skin_data = rd->buffer_get_data(page.skin_buffer, layout.skin_stride * s.slice.vertex, layout.skin_stride * s.vertex_count);
+		}
+		sd.vertex_count = s.vertex_count;
+		sd.index_count = s.index_count;
+		sd.primitive = s.primitive;
+		sd.index_data = rd->buffer_get_data(page.index_buffer, sizeof(uint16_t) * s.slice.index, sizeof(uint16_t) * s.index_count);
+		sd.aabb = s.aabb;
+		sd.uv_scale = s.uv_scale;
+		sd.bone_aabbs = s.bone_aabbs;
+		sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
+		return sd;
+	}
 	if (s.vertex_buffer.is_valid()) {
 		sd.vertex_data = RD::get_singleton()->buffer_get_data(s.vertex_buffer);
 		// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
@@ -1524,7 +1608,57 @@ RD::VertexFormatID MeshStorage::_mesh_surface_generate_vertex_format(uint64_t p_
 	return RD::get_singleton()->vertex_format_create(attributes);
 }
 
+bool MeshStorage::_mesh_surface_allocate_slice(Mesh::Surface *s, const RenderingServerTypes::SurfaceData &p_surface) {
+	const uint64_t own_buffers = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE | RSE::ARRAY_FLAG_USES_EMPTY_VERTEX_ARRAY | RSE::ARRAY_FLAG_USE_STORAGE_BUFFER;
+	if (!mesh_pool_enabled || !(p_surface.format & RSE::ARRAY_FLAG_SHARED_BUFFERS) || (p_surface.format & own_buffers) || p_surface.primitive != RSE::PRIMITIVE_TRIANGLES ||
+			p_surface.vertex_count == 0 || p_surface.blend_shape_data.size() || p_surface.lods.size()) {
+		return false;
+	}
+
+	MeshPool::Layout layout;
+	layout.format = p_surface.format;
+	layout.primitive = p_surface.primitive;
+	layout.position_stride = p_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES ? sizeof(uint16_t) * 4 : sizeof(float) * 3;
+	layout.normal_stride = p_surface.vertex_data.size() / p_surface.vertex_count - layout.position_stride;
+	layout.attribute_stride = p_surface.attribute_data.size() / p_surface.vertex_count;
+	layout.skin_stride = p_surface.skin_data.size() / p_surface.vertex_count;
+	if (!mesh_pool.allocate(layout, p_surface.vertex_count, p_surface.index_count, p_surface.vertex_data, p_surface.attribute_data, p_surface.skin_data, p_surface.index_data, s->slice)) {
+		return false;
+	}
+
+	const MeshPool::Page &page = *s->slice.page;
+	s->vertex_buffer = page.vertex_buffer;
+	s->vertex_buffer_size = p_surface.vertex_data.size();
+	s->attribute_buffer = page.attribute_buffer;
+	s->attribute_buffer_size = p_surface.attribute_data.size();
+	s->skin_buffer = page.skin_buffer;
+	s->skin_buffer_size = p_surface.skin_data.size();
+	s->index_buffer = page.index_buffer;
+	s->index_buffer_size = p_surface.index_data.size();
+	s->index_count = p_surface.index_count;
+	s->index_array = RD::get_singleton()->index_array_create(page.index_buffer, s->slice.index, s->index_count);
+	return true;
+}
+
+void MeshStorage::_mesh_pool_generate_version(MeshPool::Page::Version &r_version, const MeshPool::Page *p_page, uint64_t p_input_mask, bool p_input_motion_vectors) {
+	// A page is laid out as one surface with the vertices of all its slices.
+	Mesh::Surface whole;
+	whole.format = p_page->layout.format;
+	whole.primitive = p_page->layout.primitive;
+	whole.vertex_count = p_page->vertices;
+	whole.vertex_buffer = p_page->vertex_buffer;
+	whole.attribute_buffer = p_page->attribute_buffer;
+	whole.skin_buffer = p_page->skin_buffer;
+	Mesh::Surface::Version version;
+	_mesh_surface_generate_version_for_input_mask(version, &whole, p_input_mask, p_input_motion_vectors, false);
+	r_version.input_mask = p_input_mask;
+	r_version.motion_vectors = p_input_motion_vectors;
+	r_version.vertex_format = version.vertex_format;
+	r_version.vertex_array = version.vertex_array;
+}
+
 void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis, uint32_t p_current_buffer, uint32_t p_previous_buffer) {
+	const MeshPool::Slice &slice = s->slice; // A mesh instance has no buffers of a slice: see mesh_needs_instance.
 	uint32_t position_stride = 0;
 	v.vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, position_stride);
 
@@ -1544,6 +1678,9 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 				case RSE::ARRAY_VERTEX:
 				case RSE::ARRAY_NORMAL:
 					offset = i == RSE::ARRAY_NORMAL ? position_stride * s->vertex_count : 0;
+					if (slice.page) {
+						offset = i == RSE::ARRAY_NORMAL ? slice.page->normal_offset() + slice.page->layout.normal_stride * slice.vertex : position_stride * slice.vertex;
+					}
 					buffer = mis != nullptr ? mis->vertex_buffer[p_current_buffer] : s->vertex_buffer;
 					break;
 				case RSE::ARRAY_TANGENT:
@@ -1557,10 +1694,12 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 				case RSE::ARRAY_CUSTOM2:
 				case RSE::ARRAY_CUSTOM3:
 					buffer = s->attribute_buffer;
+					offset = slice.page ? slice.page->layout.attribute_stride * slice.vertex : 0;
 					break;
 				case RSE::ARRAY_BONES:
 				case RSE::ARRAY_WEIGHTS:
 					buffer = s->skin_buffer;
+					offset = slice.page ? slice.page->layout.skin_stride * slice.vertex : 0;
 					break;
 			}
 		}

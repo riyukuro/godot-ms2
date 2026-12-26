@@ -1549,12 +1549,25 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &ray_query_features;
 	}
 
-	// Descriptor indexing for the ray tracing shaders' texture arrays. Only chained when a ray tracing extension is in
-	// use, so other devices get the stock feature chain. VkPhysicalDeviceVulkan12Features is not used here: the chain
+	{
+		// The scene shaders' material tables: every feature must be there, and the limits must hold the declared size
+		// of the unbounded array beside the other textures of a pass. Older drivers report limits of a few hundred.
+		constexpr uint32_t REQUIRED_SAMPLED_IMAGES = 131072;
+		const VkPhysicalDeviceLimits &limits = physical_device_properties.limits;
+		draw_tables_support = descriptor_indexing_capabilities.shader_sampled_image_array_non_uniform_indexing && descriptor_indexing_capabilities.descriptor_binding_partially_bound &&
+				descriptor_indexing_capabilities.descriptor_binding_variable_descriptor_count && descriptor_indexing_capabilities.runtime_descriptor_array &&
+				requested_device_features.multiDrawIndirect && requested_device_features.drawIndirectFirstInstance &&
+				limits.maxDrawIndirectCount >= (1u << 20) && // As many as the renderer's lists merge.
+				limits.maxPerStageDescriptorSampledImages >= REQUIRED_SAMPLED_IMAGES && limits.maxDescriptorSetSampledImages >= REQUIRED_SAMPLED_IMAGES &&
+				limits.maxPerStageResources >= REQUIRED_SAMPLED_IMAGES + 1024;
+	}
+
+	// Descriptor indexing for the texture arrays of the ray tracing shaders and of the material tables. Only chained when
+	// one of the two can be used, so other devices get the stock feature chain. VkPhysicalDeviceVulkan12Features is not used here: the chain
 	// already holds the float16/int8, buffer device address and memory model structs, and the two may not be combined.
 	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing_features = {};
 	const bool descriptor_indexing_wanted = descriptor_indexing_capabilities.shader_sampled_image_array_non_uniform_indexing || descriptor_indexing_capabilities.descriptor_binding_partially_bound || descriptor_indexing_capabilities.descriptor_binding_variable_descriptor_count || descriptor_indexing_capabilities.runtime_descriptor_array;
-	if (descriptor_indexing_wanted && (raytracing_capabilities.raytracing_pipeline_support || ray_query_support)) {
+	if (descriptor_indexing_wanted && (raytracing_capabilities.raytracing_pipeline_support || ray_query_support || draw_tables_support)) {
 		descriptor_indexing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
 		descriptor_indexing_features.pNext = create_info_next;
 		descriptor_indexing_features.shaderSampledImageArrayNonUniformIndexing = descriptor_indexing_capabilities.shader_sampled_image_array_non_uniform_indexing;
@@ -4556,6 +4569,9 @@ void RenderingDeviceDriverVulkan::_respv_cache_remove(const ShaderInfo *p_shader
 	}
 }
 
+// Descriptors declared for an unbounded array; the layout counts them all against the limits of the device.
+static constexpr uint32_t VK_UNBOUNDED_DESCRIPTOR_COUNT = 128000;
+
 RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) {
 	ShaderReflection shader_refl = p_shader_container->get_shader_reflection();
 	ShaderInfo shader_info;
@@ -4568,7 +4584,6 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 	}
 
 	// Set bindings.
-	static constexpr uint32_t VK_UNBOUNDED_DESCRIPTOR_COUNT = 128000;
 	Vector<Vector<VkDescriptorSetLayoutBinding>> vk_set_bindings;
 	vk_set_bindings.resize(shader_refl.uniform_sets.size());
 	for (uint32_t i = 0; i < shader_refl.uniform_sets.size(); i++) {
@@ -8098,6 +8113,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 #endif // defined(WINDOWS_ENABLED)
 		case SUPPORTS_GPU_MAPPABLE_BUFFER:
 			return device_local_host_visible_host_coherent_memory_support;
+		case SUPPORTS_DRAW_TABLES:
+			return draw_tables_support;
 		case SUPPORTS_SHADER_DEVICE_CLOCK:
 			return shader_capabilities.shader_device_clock_is_supported;
 		case SUPPORTS_VERTEX_PIPELINE_STORES:

@@ -213,7 +213,9 @@ static void _copy_deformed_indices(void *p_mesh_surface, uint32_t p_vertex_count
 		r_entry.owned_ib_format = format;
 	}
 	if (r_entry.owned_ib.is_valid()) {
-		rd->buffer_copy(source, r_entry.owned_ib, 0, 0, index_count * (is_16bit ? 2u : 4u));
+		const MeshPool::Slice *slice = mesh_storage->mesh_surface_get_slice(p_mesh_surface);
+		const uint32_t index_size = is_16bit ? 2u : 4u;
+		rd->buffer_copy(source, r_entry.owned_ib, slice ? slice->index * index_size : 0u, 0, index_count * index_size);
 	}
 }
 
@@ -2776,6 +2778,28 @@ static bool _fill_surface_blas_geometry(
 		r_as_geom.geometry.triangles.index_buffer = index_buffer;
 		r_as_geom.geometry.triangles.index_count = index_count;
 	}
+
+	const MeshPool::Slice *slice = RendererRD::MeshStorage::get_singleton()->mesh_surface_get_slice(p_mesh_surface);
+	if (slice) {
+		// The surface starts inside shared buffers. Buffers of the caller hold it alone, from their start.
+		const MeshPool::Layout &layout = slice->page->layout;
+		if (!p_vertex_buffer_override.is_valid()) {
+			const uint32_t position_offset = layout.position_stride * slice->vertex;
+			const uint32_t normal_offset = slice->page->normal_offset() + layout.normal_stride * slice->vertex - position_offset;
+			geom.vertex_buffer_address += position_offset;
+			geom.normal_byte_offset = geom.normal_byte_offset == RT_OFFSET_NONE ? RT_OFFSET_NONE : normal_offset;
+			geom.tangent_byte_offset = geom.tangent_byte_offset == RT_OFFSET_NONE ? RT_OFFSET_NONE : normal_offset;
+			r_as_geom.geometry.triangles.vertex_offset = position_offset;
+		}
+		if (attribute_buffer.is_valid()) {
+			geom.attribute_buffer_address += layout.attribute_stride * slice->vertex;
+		}
+		if (!p_index_buffer_override.is_valid() && index_count > 0) {
+			const uint32_t index_offset = sizeof(uint16_t) * slice->index;
+			geom.index_buffer_address += index_offset;
+			r_as_geom.geometry.triangles.index_offset = index_offset;
+		}
+	}
 	return true;
 }
 
@@ -3819,6 +3843,7 @@ bool RenderRaytracing::_build_merged_mm_blas(
 		LocalVector<RID> &r_dirty_blas_update_list,
 		RTSurfaceData *r_surf_data) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	ERR_FAIL_COND_V_MSG(mesh_storage->mesh_surface_get_slice(p_mesh_surface), false, "Meshes with ARRAY_FLAG_SHARED_BUFFERS cannot be drawn by a MultiMesh in the path tracer.");
 
 	uint32_t vertex_count = mesh_storage->mesh_surface_get_vertex_count(p_mesh_surface);
 	RID index_buffer = mesh_storage->mesh_surface_get_index_buffer(p_mesh_surface, 0);
