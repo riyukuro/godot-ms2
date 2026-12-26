@@ -36,6 +36,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/resources/texture_rd.h"
+#include "servers/rendering/sort_sphere.h"
 
 #include <atomic>
 
@@ -80,14 +81,41 @@ public:
 		int32_t (*slot_add)(MS2PoseServer *server, ms2pose::Model *model, const ms2pose::EntryDesc *entries, int32_t entry_count, float *code);
 	};
 
+	// What transparent instances are sorted by (RenderingServer::instance_set_sort_sphere and instance_set_sort_bones), and for a
+	// body posed here the same as instance_set_sort_bones. Instances are RID ids, transforms 12 floats: the x, y and z axis and
+	// the origin. Needs no server and no RenderingDevice, but for the slot functions.
+	struct SortApi {
+		int32_t version;
+		int32_t pad;
+		void (*sphere)(uint64_t instance, int32_t enable, const float *center, float radius);
+		void (*bones)(uint64_t instance, const int32_t *binds, const float *spheres, int32_t count, const float *frame);
+		// The instance, drawn by the slot's palette, gets the merged sphere of the model's bones `bones` with every pose of the
+		// slot; `spheres`: center and radius in the space of the bone, 4 floats each. Replaces the one it had.
+		void (*slot_bones)(MS2PoseServer *server, int32_t slot, uint64_t instance, const int32_t *bones, const float *spheres, int32_t count, const float *frame);
+		// Ends it for the instance, which is then sorted by its distance.
+		void (*slot_clear)(MS2PoseServer *server, int32_t slot, uint64_t instance);
+		// What the renderer sorts each instance by now, 6 floats each: 1 with a sphere, else 0; its center in the world; its
+		// radius; the sorting offset. Waits for the render thread: for checks only.
+		void (*read)(const uint64_t *instances, int32_t count, float *out);
+	};
+
 private:
 	struct Entries {
 		LocalVector<ms2pose::EntryDesc> list;
+	};
+	struct Sorted {
+		RID instance;
+		SortBones sort;
+	};
+	struct SortList { // never changed once a pose task may read it
+		LocalVector<const Sorted *> list;
 	};
 	struct Job {
 		ms2pose::State state;
 		const Entries *entries = nullptr; // null: the model's
 		int32_t offset = 0; // floats from the start of the row memory
+		const SortList *sorts = nullptr;
+		int32_t sphere = 0; // the first of its spheres
 	};
 	struct Row {
 		int width = 0; // texels an entry row takes, 0: the row is free
@@ -101,12 +129,14 @@ private:
 	BodyApi body_api;
 	ms2pose::State *states = nullptr;
 	LocalVector<Entries *> entries; // by slot, null where the model's are used
+	LocalVector<SortList *> sorts; // by slot, null where nothing is transparent
 	double clock = 0;
 	int high = 0; // slots in use lie below this one
 	LocalVector<int> free_slots;
 	LocalVector<Row> rows;
 
 	LocalVector<Job> jobs;
+	LocalVector<SortSphere> spheres; // of the jobs' sorts
 	double jobs_clock = 0;
 	Vector<uint8_t> pixels;
 	uint8_t *pixels_w = nullptr;
@@ -122,6 +152,8 @@ private:
 	LocalVector<ms2pose::Model *> dying;
 	LocalVector<Entries *> dying_entries;
 	LocalVector<ms2pose::Pose *> dying_poses;
+	LocalVector<SortList *> dying_sorts;
+	LocalVector<const Sorted *> dying_sorted;
 	ObjectID camera;
 
 	void _frame();
@@ -137,6 +169,9 @@ private:
 	static void _slot_free(MS2PoseServer *p_server, int32_t p_slot);
 	static void _model_free(MS2PoseServer *p_server, ms2pose::Model *p_model);
 	static void _slot_hold(MS2PoseServer *p_server, int32_t p_slot, const ms2pose::Pose *p_poses);
+	void _sorted(int p_slot, RID p_instance, const Sorted *p_new);
+	static void _slot_bones(MS2PoseServer *p_server, int32_t p_slot, uint64_t p_instance, const int32_t *p_bones, const float *p_spheres, int32_t p_count, const float *p_frame);
+	static void _slot_clear(MS2PoseServer *p_server, int32_t p_slot, uint64_t p_instance);
 
 protected:
 	static void _bind_methods();
@@ -145,6 +180,7 @@ public:
 	static int64_t get_api();
 	static int64_t get_body_api();
 	static int64_t get_clip_api(); // ms2_pose_clips.h; makes no server
+	static int64_t get_sort_api(); // makes no server
 	static Ref<Texture2D> get_texture();
 	static void set_camera(Camera3D *p_camera);
 	static PackedFloat64Array get_stats();

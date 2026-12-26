@@ -172,9 +172,11 @@ void clip_part(const Clip *clip, int channel, Part part, double time, float *out
 
 // How many entries the model's palette has.
 int entry_count(const Model *model);
+const EntryDesc *entries_of(const Model *model);
 int bone_count(const Model *model);
 
 // The palette of a body with entries of its own (what it wears) in place of the model's; an entry of no bone (-1) is left as it is.
-void palette_of(const State *state, double now, const EntryDesc *entries, int32_t entry_count, float *out);
+// Returns the bones in the model's space, good until the thread's next pose.
+const Pose *palette_of(const State *state, double now, const EntryDesc *entries, int32_t entry_count, float *out);
 
 } // namespace ms2pose

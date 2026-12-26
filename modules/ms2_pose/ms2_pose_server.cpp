@@ -36,12 +36,15 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 void MS2PoseServer::_bind_methods() {
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_api"), &MS2PoseServer::get_api);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_body_api"), &MS2PoseServer::get_body_api);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_clip_api"), &MS2PoseServer::get_clip_api);
+	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_sort_api"), &MS2PoseServer::get_sort_api);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_texture"), &MS2PoseServer::get_texture);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("set_camera", "camera"), &MS2PoseServer::set_camera);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_stats"), &MS2PoseServer::get_stats);
@@ -61,6 +64,53 @@ int64_t MS2PoseServer::get_body_api() {
 
 int64_t MS2PoseServer::get_clip_api() {
 	return int64_t(uintptr_t(MS2ClipKeys::api()));
+}
+
+static Transform3D frame_of(const float *f) {
+	Transform3D t;
+	t.basis.set_columns(Vector3(f[0], f[1], f[2]), Vector3(f[3], f[4], f[5]), Vector3(f[6], f[7], f[8]));
+	t.origin = Vector3(f[9], f[10], f[11]);
+	return t;
+}
+
+static void read_sorts(uint64_t p_instances, int p_count, uint64_t p_out) {
+	const uint64_t *instances = reinterpret_cast<const uint64_t *>(uintptr_t(p_instances));
+	float *out = reinterpret_cast<float *>(uintptr_t(p_out));
+	for (int i = 0; i < p_count; i++, out += 6) {
+		Vector3 center;
+		float radius = 0, offset = 0;
+		out[0] = RSG::scene->instance_get_sort_sphere(RID::from_uint64(instances[i]), center, radius, offset) ? 1 : 0;
+		out[1] = center.x;
+		out[2] = center.y;
+		out[3] = center.z;
+		out[4] = radius;
+		out[5] = offset;
+	}
+}
+
+int64_t MS2PoseServer::get_sort_api() {
+	static const SortApi a = {
+		1, 0,
+		[](uint64_t p_instance, int32_t p_enable, const float *p_center, float p_radius) {
+			RS::get_singleton()->instance_set_sort_sphere(RID::from_uint64(p_instance), p_enable != 0, Vector3(p_center[0], p_center[1], p_center[2]), p_radius);
+		},
+		[](uint64_t p_instance, const int32_t *p_binds, const float *p_spheres, int32_t p_count, const float *p_frame) {
+			ERR_FAIL_COND(p_count <= 0);
+			Vector<int32_t> binds;
+			binds.resize(p_count);
+			memcpy(binds.ptrw(), p_binds, sizeof(int32_t) * p_count);
+			Vector<float> values;
+			values.resize(p_count * 8);
+			memcpy(values.ptrw(), p_spheres, sizeof(float) * 8 * p_count);
+			RS::get_singleton()->instance_set_sort_bones(RID::from_uint64(p_instance), binds, values, frame_of(p_frame));
+		},
+		_slot_bones, _slot_clear,
+		[](const uint64_t *p_instances, int32_t p_count, float *r_out) {
+			RS::get_singleton()->call_on_render_thread(callable_mp_static(&read_sorts).bind(uint64_t(uintptr_t(p_instances)), p_count, uint64_t(uintptr_t(r_out))));
+			RS::get_singleton()->sync();
+		}
+	};
+	return int64_t(uintptr_t(&a));
 }
 
 Ref<Texture2D> MS2PoseServer::get_texture() {
@@ -139,6 +189,7 @@ int MS2PoseServer::_place(ms2pose::Model *p_model, int p_width, int p_max_rows) 
 	s.live++;
 	if (s.entries.size() <= uint32_t(slot)) {
 		s.entries.resize_initialized(slot + 1);
+		s.sorts.resize_initialized(slot + 1);
 	}
 	return slot;
 }
@@ -205,6 +256,13 @@ void MS2PoseServer::_slot_free(MS2PoseServer *p_server, int32_t p_slot) {
 		s.dying_entries.push_back(e);
 		e = nullptr;
 	}
+	if (SortList *&l = s.sorts[p_slot]) {
+		for (const Sorted *i : l->list) {
+			s.dying_sorted.push_back(i);
+		}
+		s.dying_sorts.push_back(l);
+		l = nullptr;
+	}
 	if (!s.pending.load(std::memory_order_acquire)) {
 		s._free_models();
 	}
@@ -230,6 +288,63 @@ void MS2PoseServer::_slot_hold(MS2PoseServer *p_server, int32_t p_slot, const ms
 	}
 }
 
+// The slot's list without p_instance and with p_new, as a new list: the pose tasks may still read the one before.
+void MS2PoseServer::_sorted(int p_slot, RID p_instance, const Sorted *p_new) {
+	SortList *&at = sorts[p_slot];
+	SortList *made = memnew(SortList);
+	if (at) {
+		for (const Sorted *i : at->list) {
+			if (i->instance == p_instance) {
+				dying_sorted.push_back(i);
+			} else {
+				made->list.push_back(i);
+			}
+		}
+		dying_sorts.push_back(at);
+	}
+	if (p_new) {
+		made->list.push_back(p_new);
+	}
+	if (made->list.is_empty()) {
+		memdelete(made);
+		made = nullptr;
+	}
+	at = made;
+	if (!pending.load(std::memory_order_acquire)) {
+		_free_models();
+	}
+}
+
+void MS2PoseServer::_slot_bones(MS2PoseServer *p_server, int32_t p_slot, uint64_t p_instance, const int32_t *p_bones, const float *p_spheres, int32_t p_count, const float *p_frame) {
+	ERR_FAIL_INDEX(p_slot, p_server->high);
+	const ms2pose::State &st = p_server->states[p_slot];
+	ERR_FAIL_NULL(st.model);
+	ERR_FAIL_COND(p_count <= 0);
+	const int bones = ms2pose::bone_count(st.model);
+	Sorted *made = memnew(Sorted);
+	made->instance = RID::from_uint64(p_instance);
+	made->sort.frame = frame_of(p_frame);
+	made->sort.bones.resize(p_count);
+	for (int32_t i = 0; i < p_count; i++) {
+		if (p_bones[i] < 0 || p_bones[i] >= bones) {
+			memdelete(made);
+			ERR_FAIL_MSG("Not a bone of the slot's model.");
+		}
+		made->sort.bones[i].index = p_bones[i];
+		made->sort.bones[i].sphere = { Vector3(p_spheres[i * 4], p_spheres[i * 4 + 1], p_spheres[i * 4 + 2]), p_spheres[i * 4 + 3] };
+	}
+	p_server->_sorted(p_slot, made->instance, made);
+}
+
+void MS2PoseServer::_slot_clear(MS2PoseServer *p_server, int32_t p_slot, uint64_t p_instance) {
+	ERR_FAIL_INDEX(p_slot, p_server->high);
+	const RID instance = RID::from_uint64(p_instance);
+	if (p_server->sorts[p_slot]) {
+		p_server->_sorted(p_slot, instance, nullptr);
+	}
+	RS::get_singleton()->instance_set_sort_sphere(instance, false, Vector3(), 0); // after the upload of the poses being made
+}
+
 void MS2PoseServer::_model_free(MS2PoseServer *p_server, ms2pose::Model *p_model) {
 	p_server->dying.push_back(p_model);
 	// a window that is not drawn (minimised, or a run without one) has no next frame to do it in
@@ -251,6 +366,31 @@ void MS2PoseServer::_free_models() {
 		memfree(p);
 	}
 	dying_poses.clear();
+	for (SortList *l : dying_sorts) {
+		memdelete(l);
+	}
+	dying_sorts.clear();
+	for (const Sorted *i : dying_sorted) {
+		memdelete(const_cast<Sorted *>(i));
+	}
+	dying_sorted.clear();
+}
+
+static SortSphere merged(const SortBones &p_sort, const ms2pose::Pose *p_bones) {
+	SortSphere all;
+	bool first = true;
+	for (const SortBones::Bone &bone : p_sort.bones) {
+		const ms2pose::Pose &p = p_bones[bone.index];
+		const Vector3 center = Quaternion(p.q[0], p.q[1], p.q[2], p.q[3]).xform(bone.sphere.center * p.s) + Vector3(p.t[0], p.t[1], p.t[2]);
+		const SortSphere at = { center, p.s * bone.sphere.radius };
+		if (first) {
+			all = at;
+			first = false;
+		} else {
+			all.merge(at);
+		}
+	}
+	return all.xform(p_sort.frame);
 }
 
 // Room for p_rows rows: a new texture under the same Texture2D. What it held is written again by the next frame.
@@ -294,10 +434,14 @@ void MS2PoseServer::_pose(void *p_self, uint32_t p_index) {
 	const uint64_t from = OS::get_singleton()->get_ticks_usec();
 	const Job &j = s->jobs[p_index];
 	float *to = reinterpret_cast<float *>(s->pixels_w) + j.offset;
-	if (j.entries) {
-		ms2pose::palette_of(&j.state, s->jobs_clock, j.entries->list.ptr(), j.entries->list.size(), to);
-	} else {
-		ms2pose::api()->palette(&j.state, s->jobs_clock, to);
+	const ms2pose::Model *m = j.state.model;
+	const ms2pose::Pose *bones = j.entries
+			? ms2pose::palette_of(&j.state, s->jobs_clock, j.entries->list.ptr(), j.entries->list.size(), to)
+			: ms2pose::palette_of(&j.state, s->jobs_clock, ms2pose::entries_of(m), ms2pose::entry_count(m), to);
+	if (j.sorts) {
+		for (uint32_t i = 0; i < j.sorts->list.size(); i++) {
+			s->spheres[j.sphere + i] = merged(j.sorts->list[i]->sort, bones);
+		}
 	}
 	s->eval_usec.fetch_add(OS::get_singleton()->get_ticks_usec() - from, std::memory_order_relaxed);
 }
@@ -318,6 +462,7 @@ void MS2PoseServer::_frame() {
 	_free_models();
 	frame++;
 	jobs.clear();
+	uint32_t sphere_count = 0;
 	posed = 0;
 	if (live == 0 || texture_rd.is_null()) {
 		return;
@@ -351,12 +496,18 @@ void MS2PoseServer::_frame() {
 		j.state = st;
 		j.entries = entries[i];
 		j.offset = (st.row * width + st.column) * 4;
+		j.sorts = sorts[i];
+		if (j.sorts) {
+			j.sphere = sphere_count;
+			sphere_count += j.sorts->list.size();
+		}
 		jobs.push_back(j);
 	}
 	posed = jobs.size();
 	if (jobs.is_empty()) {
 		return;
 	}
+	spheres.resize(sphere_count);
 	jobs_clock = clock;
 	pixels_w = pixels.ptrw();
 	pending.store(true, std::memory_order_release);
@@ -367,6 +518,12 @@ void MS2PoseServer::_frame() {
 void MS2PoseServer::_upload() {
 	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
 	RD::get_singleton()->texture_update(texture_rd, 0, pixels);
+	for (const Job &j : jobs) {
+		for (uint32_t i = 0; j.sorts && i < j.sorts->list.size(); i++) {
+			const SortSphere &at = spheres[j.sphere + i];
+			RSG::scene->instance_set_sort_sphere(j.sorts->list[i]->instance, true, at.center, at.radius);
+		}
+	}
 	pending.store(false, std::memory_order_release);
 }
 
@@ -396,6 +553,14 @@ MS2PoseServer::~MS2PoseServer() {
 	for (int i = 0; i < high; i++) {
 		if (states[i].held) {
 			dying_poses.push_back(const_cast<ms2pose::Pose *>(states[i].held));
+		}
+	}
+	for (SortList *l : sorts) {
+		if (l) {
+			for (const Sorted *i : l->list) {
+				dying_sorted.push_back(i);
+			}
+			dying_sorts.push_back(l);
 		}
 	}
 	_free_models();
