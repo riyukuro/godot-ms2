@@ -239,6 +239,15 @@ void MS2EventTrack::Clock::find_due() {
 	due = since + (round + next - base) / speed;
 }
 
+void MS2EventTrack::Clock::set_speed(double p_now, double p_speed) {
+	rebase(p_now);
+	speed = p_speed;
+	if (p_speed > 0.0) {
+		going = p_speed;
+	}
+	find_due();
+}
+
 void MS2EventTrack::step_clock(Clock &r_clock, double p_now, double p_until, bool p_current) {
 	const double until = MIN(p_now, p_until);
 	if (until < r_clock.due || until <= r_clock.since) {
@@ -270,6 +279,38 @@ void MS2EventTrack::step_clock(Clock &r_clock, double p_now, double p_until, boo
 	pass(keys, p);
 	r_clock.first = false;
 	r_clock.find_due();
+}
+
+void MS2EventTrack::step_fading(double p_now) {
+	if (fading.keys.is_null()) {
+		return;
+	}
+	step_clock(fading, p_now, fading_end, false);
+	if (p_now >= fading_end) {
+		fading = Clock();
+		fading.due = Math::INF;
+	}
+}
+
+void MS2EventTrack::set_paused(double p_now, bool p_paused) {
+	if (p_paused == paused) {
+		return;
+	}
+	if (p_paused) {
+		step_fading(p_now);
+	}
+	paused = p_paused;
+	if (fading.keys.is_null()) {
+		return;
+	}
+	if (p_paused) {
+		fading_left = fading_end - p_now;
+		fading_end = Math::INF;
+		fading.set_speed(p_now, 0.0);
+	} else {
+		fading_end = p_now + fading_left;
+		fading.set_speed(p_now, fading.going);
+	}
 }
 
 void MS2EventTrack::set_player(ObjectID p_player) {
@@ -346,17 +387,18 @@ void MS2EventTrack::track_play(Shared *p_track, MS2EventKeys *p_keys, double p_n
 	MS2EventTrack *t = p_track->track;
 	if (p_fade > 0.0 && t->clock.keys.is_valid() && t->clock.keys.ptr() != p_keys) {
 		t->fading = t->clock;
-		t->fading_end = p_now + p_fade;
+		t->fading_end = t->paused ? Math::INF : p_now + p_fade;
+		t->fading_left = p_fade;
 	} else {
 		t->fading = Clock();
 		t->fading.due = Math::INF;
 	}
+	t->set_paused(p_now, p_speed <= 0.0);
 	Clock &c = t->clock;
 	c.keys = Ref<MS2EventKeys>(p_keys);
 	c.base = p_phase;
 	c.since = p_now;
-	c.speed = p_speed;
-	c.mark = 0.0;
+	c.speed = c.going = p_speed;
 	c.first = true;
 	c.rebase(p_now);
 	c.mark = 0.0;
@@ -364,6 +406,7 @@ void MS2EventTrack::track_play(Shared *p_track, MS2EventKeys *p_keys, double p_n
 }
 
 void MS2EventTrack::track_clock(Shared *p_track, double p_now, double p_position, double p_speed) {
+	p_track->track->set_paused(p_now, p_speed <= 0.0);
 	Clock &c = p_track->track->clock;
 	c.rebase(p_now);
 	if (p_position >= 0.0 && c.keys.is_valid()) {
@@ -373,8 +416,7 @@ void MS2EventTrack::track_clock(Shared *p_track, double p_now, double p_position
 		}
 		c.base = p_position;
 	}
-	c.speed = p_speed;
-	c.find_due();
+	c.set_speed(p_now, p_speed);
 }
 
 static MS2EventTrack::Group *group_new() {
@@ -391,13 +433,7 @@ void MS2EventTrack::group_free(Group *p_group) {
 int32_t MS2EventTrack::group_step(Group *p_group, double p_now) {
 	int32_t with_events = 0;
 	for (MS2EventTrack *t : p_group->tracks) {
-		if (t->fading.keys.is_valid()) {
-			t->step_clock(t->fading, p_now, t->fading_end, false);
-			if (p_now >= t->fading_end) {
-				t->fading = Clock();
-				t->fading.due = Math::INF;
-			}
-		}
+		t->step_fading(p_now);
 		if (p_now >= t->clock.due) {
 			t->step_clock(t->clock, p_now, p_now, true);
 		}

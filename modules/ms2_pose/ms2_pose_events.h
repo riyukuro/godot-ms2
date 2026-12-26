@@ -93,7 +93,8 @@ public:
 		int32_t (*track_state)(Shared *track, PlayerState *state); // of its player; 0 without one
 		// Plays a list (or none) by the track's own clock: at `now` it stands at `phase`. What played before goes on for `fade` seconds.
 		void (*track_play)(Shared *track, MS2EventKeys *keys, double now, double phase, double speed, double fade);
-		// From `now` on another speed, 0 to stand still; from `position` when that is not negative. No new pass.
+		// From `now` on another speed, from `position` when that is not negative. No new pass. 0 is a pause: what fades out stands
+		// still as well, and has the rest of its fade when a speed above 0 ends the pause.
 		void (*track_clock)(Shared *track, double now, double position, double speed);
 		Group *(*group_new)();
 		void (*group_free)(Group *group); // without its tracks
@@ -107,6 +108,7 @@ private:
 		double base = 0.0; // the position at `since`
 		double since = 0.0;
 		double speed = 0.0;
+		double going = 0.0; // the speed it had before a pause
 		double mark = 0.0; // the position up to which the keys were told; like `base` not wrapped, 0 is the start of a round
 		double due = 0.0; // the time of the next key
 		bool first = false; // the key at `mark` itself is still to come
@@ -114,6 +116,7 @@ private:
 		double at(double p_now) const { return base + speed * (p_now - since); }
 		void rebase(double p_now);
 		void find_due();
+		void set_speed(double p_now, double p_speed);
 	};
 	struct Known {
 		ObjectID animation;
@@ -128,6 +131,8 @@ private:
 	bool first = false;
 	Clock clock, fading;
 	double fading_end = 0.0;
+	double fading_left = 0.0; // of the fade, while paused
+	bool paused = false;
 
 	const MS2EventKeys *keys_of(const Animation *p_animation, bool p_current);
 	// One step of a clip, from and to in [start, end], passing the end `ends` times. `reach`: where it came to, neither wrapped nor held.
@@ -138,6 +143,8 @@ private:
 	};
 	void pass(const MS2EventKeys *p_keys, const Pass &p_pass);
 	void step_clock(Clock &r_clock, double p_now, double p_until, bool p_current);
+	void step_fading(double p_now);
+	void set_paused(double p_now, bool p_paused);
 	void set_player(ObjectID p_player);
 
 	static Shared *track_new(Group *p_group);
