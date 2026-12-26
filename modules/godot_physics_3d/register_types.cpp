@@ -31,6 +31,7 @@
 #include "register_types.h"
 
 #include "godot_physics_server_3d.h"
+#include "ms2_capsule_sweep.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
@@ -54,6 +55,7 @@ void initialize_godot_physics_3d_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SERVERS) {
 		return;
 	}
+	GDREGISTER_INTERNAL_CLASS(MS2CapsuleSweep);
 	PhysicsServer3DManager::get_singleton()->register_server(PhysicsServer3DManager::GODOT_PHYSICS_3D_NAME, callable_mp_static(_createGodotPhysics3DCallback));
 	PhysicsServer3DManager::get_singleton()->set_default_server(PhysicsServer3DManager::GODOT_PHYSICS_3D_NAME);
 }

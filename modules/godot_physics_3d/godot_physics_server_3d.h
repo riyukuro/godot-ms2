@@ -42,6 +42,7 @@ class GodotPhysicsServer3D : public PhysicsServer3D {
 	GDCLASS(GodotPhysicsServer3D, PhysicsServer3D);
 
 	friend class GodotPhysicsDirectSpaceState3D;
+	friend struct MS2CapsuleSweepAccess;
 	bool active = true;
 
 	int island_count = 0;
