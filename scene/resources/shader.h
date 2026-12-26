@@ -58,6 +58,8 @@ private:
 	// Same source preprocessed with `RT=1`; consumed by ray-tracing pipelines.
 	mutable String preprocessed_code_rt;
 	mutable Mutex shader_rid_mutex;
+	// The server's shader got new code after it was made; that goes through the command queue.
+	bool code_set_again = false;
 
 	Mode mode = MODE_SPATIAL;
 	HashSet<Ref<ShaderInclude>> include_dependencies;

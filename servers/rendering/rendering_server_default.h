@@ -316,6 +316,15 @@ public:
 
 	FUNC2SC(get_shader_parameter_list, RID, List<PropertyInfo> *)
 
+	virtual void shader_get_created_parameter_list(RID p_shader, List<PropertyInfo> *p_param_list) const override {
+		if (Thread::get_caller_id() != server_thread && RSG::rasterizer->can_create_resources_async()) {
+			// `shader_create_from_code` set the code before it returned, and only `shader_set_code` changes the uniforms after that.
+			RSG::material_storage->get_shader_parameter_list(p_shader, p_param_list);
+		} else {
+			get_shader_parameter_list(p_shader, p_param_list);
+		}
+	}
+
 	FUNC4(shader_set_default_texture_parameter, RID, const StringName &, RID, int)
 	FUNC3RC(RID, shader_get_default_texture_parameter, RID, const StringName &, int)
 	FUNC2RC(Variant, shader_get_parameter_default, RID, const StringName &)

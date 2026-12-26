@@ -151,6 +151,7 @@ void Shader::set_code(const String &p_code) {
 	}
 
 	if (shader_rid.is_valid()) {
+		code_set_again = true;
 		RenderingServer::get_singleton()->shader_set_code(shader_rid, preprocessed_code);
 		if (_pathtracing_enabled()) {
 			RenderingServer::get_singleton()->shader_set_code_rt(shader_rid, preprocessed_code_rt);
@@ -180,7 +181,11 @@ void Shader::get_shader_uniform_list(List<PropertyInfo> *p_params, bool p_get_gr
 	_check_shader_rid();
 
 	List<PropertyInfo> local;
-	RenderingServer::get_singleton()->get_shader_parameter_list(shader_rid, &local);
+	if (shader_rid.is_valid() && !code_set_again) {
+		RenderingServer::get_singleton()->shader_get_created_parameter_list(shader_rid, &local);
+	} else {
+		RenderingServer::get_singleton()->get_shader_parameter_list(shader_rid, &local);
+	}
 
 #ifdef TOOLS_ENABLED
 	DocData::ClassDoc class_doc;

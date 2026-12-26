@@ -171,6 +171,10 @@ public:
 	virtual void shader_set_path_hint(RID p_shader, const String &p_path) = 0;
 	virtual String shader_get_code(RID p_shader) const = 0;
 	virtual void get_shader_parameter_list(RID p_shader, List<PropertyInfo> *p_param_list) const = 0;
+	// The same list without waiting for the render thread where the renderer translates a shader on the thread that creates it.
+	// Only for a shader made with `shader_create_from_code` whose code was not set again since: `shader_set_code` is queued, and
+	// this call does not see what the queue still holds.
+	virtual void shader_get_created_parameter_list(RID p_shader, List<PropertyInfo> *p_param_list) const = 0;
 	virtual Variant shader_get_parameter_default(RID p_shader, const StringName &p_param) const = 0;
 
 	virtual void shader_set_default_texture_parameter(RID p_shader, const StringName &p_name, RID p_texture, int p_index = 0) = 0;
