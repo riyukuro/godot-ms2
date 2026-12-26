@@ -110,6 +110,19 @@ struct State {
 	const Pose *held;
 };
 
+// One of a nif's own transform controllers: the bone it moves, the block of its interpolator, and how its time runs. At `t`
+// seconds of the clip its keys are read at offset + scale * t, `t` no later than `limit` when that is above 0; with a loop that
+// time stays between begin and end.
+struct Controller {
+	int32_t bone;
+	int32_t interpolator;
+	double offset, scale;
+	double begin, end;
+	double limit;
+	int32_t loop; // Loop, or -1: the time as it is, the keys hold their first and last value
+	int32_t pad;
+};
+
 struct Api {
 	int32_t version;
 	int32_t state_size;
@@ -141,6 +154,20 @@ struct Api {
 };
 
 const Api *api();
+
+enum Part { PART_T = 1, PART_R = 2, PART_S = 4 };
+
+// A clip that belongs to whoever loads it and needs no model afterwards, so that its channels can be asked one by one from any
+// thread. clip_load reads a sequence as Api::clip_read does; `wanted`, a byte a bone, says which bones it may move (null: the
+// driven ones). clip_controllers reads the transform controllers of a nif.
+const Clip *clip_load(const Model *model, const uint8_t *wanted, const uint8_t *bytes, int64_t length, const char *sequence, ClipInfo *info, char *error, int32_t error_size);
+const Clip *clip_controllers(const Model *model, const uint8_t *bytes, int64_t length, const Controller *controllers, int32_t count, ClipInfo *info, char *error, int32_t error_size);
+void clip_delete(const Clip *clip);
+int clip_channels(const Clip *clip);
+int clip_bone(const Clip *clip, int channel);
+int clip_parts(const Clip *clip, int channel); // of Part
+// One part of a channel at `time`: 3 floats of position, 4 of rotation (x y z w) or 1 of scale.
+void clip_part(const Clip *clip, int channel, Part part, double time, float *out);
 
 // How many entries the model's palette has.
 int entry_count(const Model *model);

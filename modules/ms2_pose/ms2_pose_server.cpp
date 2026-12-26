@@ -30,6 +30,8 @@
 
 #include "ms2_pose_server.h"
 
+#include "ms2_pose_clips.h"
+
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
@@ -39,6 +41,7 @@
 void MS2PoseServer::_bind_methods() {
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_api"), &MS2PoseServer::get_api);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_body_api"), &MS2PoseServer::get_body_api);
+	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_clip_api"), &MS2PoseServer::get_clip_api);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_texture"), &MS2PoseServer::get_texture);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("set_camera", "camera"), &MS2PoseServer::set_camera);
 	ClassDB::bind_static_method(get_class_static(), D_METHOD("get_stats"), &MS2PoseServer::get_stats);
@@ -54,6 +57,10 @@ int64_t MS2PoseServer::get_api() {
 int64_t MS2PoseServer::get_body_api() {
 	get_api();
 	return int64_t(uintptr_t(&singleton->body_api));
+}
+
+int64_t MS2PoseServer::get_clip_api() {
+	return int64_t(uintptr_t(MS2ClipKeys::api()));
 }
 
 Ref<Texture2D> MS2PoseServer::get_texture() {

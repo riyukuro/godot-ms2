@@ -137,6 +137,7 @@ enum CurveKind : uint8_t {
 	CURVE_EULER, // three angle curves, about x, then y, then z
 	CURVE_SPLINE, // control points
 	CURVE_SPLINE_SHORT, // control points as shorts, offset + half range * value / 32767
+	CURVE_PATH, // a way through points, extra: which of the clip's
 };
 
 struct Curve {
@@ -166,6 +167,47 @@ struct Channel {
 	int32_t bone;
 	bool broken = false; // a key is not a number
 	Curve t, r, s;
+	int32_t rest = -1; // where a broken one's place at rest is in Clip::floats: position, rotation, scale
+	int32_t clock = -1; // which of the clip's clocks its keys go by, -1: the clip's time
+};
+
+// How far along a curve through points something is over time, and which way it faces there.
+struct Path {
+	Curve place; // the points
+	Curve share; // the part of the way done; without `even` the time at which `place` is read
+	bool even = false; // the same length of the way for the same share
+	bool facing = false;
+	Q turned = { 0, 0, 0, 1 }; // from the direction of travel to the axis that points along it
+	std::vector<double> reach; // the length of the way up to each point
+};
+
+struct Clock {
+	double offset, scale, begin, end, limit;
+	int32_t loop;
+
+	// what is left of x after whole rounds of `span`: exact, so that the end of a round is never taken for its start
+	static double round(double x, double span) {
+		const double left = std::fmod(x, span);
+		return left < 0 ? left + span : left;
+	}
+
+	double at(double t) const {
+		double x = offset + scale * (limit > 0 ? std::min(t, limit) : t), span = end - begin;
+		if (loop < 0) {
+			return x;
+		}
+		if (span <= 1e-9) {
+			return begin;
+		}
+		if (loop == LOOP_HOLD) {
+			return std::min(end, std::max(begin, x));
+		}
+		if (loop == LOOP_REPEAT) {
+			return begin + round(x - begin, span);
+		}
+		x = round(x, 2 * span);
+		return begin + (x < span ? x : 2 * span - x);
+	}
 };
 
 struct Clip {
@@ -176,13 +218,16 @@ struct Clip {
 	std::vector<Spline> splines;
 	std::vector<float> floats;
 	std::vector<int16_t> shorts;
+	std::vector<Path> paths;
+	std::vector<Clock> clocks;
+	uint64_t serial = 0; // of a clip asked channel by channel: no other ever has it
 	// a sampled clip instead of curves
 	int32_t frames = 0;
 	std::vector<Pose> samples;
 	std::vector<uint8_t> sample_mask;
 
 	int64_t bytes() const {
-		return int64_t(sizeof(Clip) + channels.capacity() * sizeof(Channel) + angles.capacity() * sizeof(Curve) + splines.capacity() * sizeof(Spline) + floats.capacity() * 4 + shorts.capacity() * 2 + samples.capacity() * sizeof(Pose) + sample_mask.capacity());
+		return int64_t(sizeof(Clip) + channels.capacity() * sizeof(Channel) + angles.capacity() * sizeof(Curve) + splines.capacity() * sizeof(Spline) + floats.capacity() * 4 + shorts.capacity() * 2 + paths.capacity() * sizeof(Path) + clocks.capacity() * sizeof(Clock) + samples.capacity() * sizeof(Pose) + sample_mask.capacity());
 	}
 };
 
@@ -343,9 +388,109 @@ static void rotation_at(const Clip &c, const Curve &k, const Weights *w, double 
 	}
 }
 
-// --------------------------------------------------------------------------------------------------------------- models
+// ---------------------------------------------------------------------------------------------------------------- paths
 
-enum { PART_T = 1, PART_R = 2, PART_S = 4 };
+struct V {
+	double x, y, z;
+	double length() const { return std::sqrt(x * x + y * y + z * z); }
+};
+
+// Between two points: their place (order 0) or its first derivative by u (order 1).
+static V along(const Clip &c, const Curve &k, int i, double u, int order) {
+	const float *a = &c.floats[k.value] + i * 3, *b = a + 3;
+	double wa, wb, wo = 0, wi = 0;
+	if (k.kind != CURVE_HERMITE) {
+		wb = order ? 1 : u;
+		wa = order ? -1 : 1 - u;
+	} else if (order) {
+		wb = 6 * u * (1 - u);
+		wa = -wb;
+		wo = (3 * u - 4) * u + 1;
+		wi = (3 * u - 2) * u;
+	} else {
+		wb = u * u * (3 - 2 * u);
+		wa = 1 - wb;
+		wo = u * (1 - u) * (1 - u);
+		wi = u * u * (u - 1);
+	}
+	double v[3];
+	const float *out = k.kind == CURVE_HERMITE ? &c.floats[k.extra] + i * 6 : a, *in = out + 9;
+	for (int d = 0; d < 3; d++) {
+		v[d] = wa * a[d] + wb * b[d];
+		if (k.kind == CURVE_HERMITE) {
+			v[d] += wo * out[d] + wi * in[d];
+		}
+	}
+	return { v[0], v[1], v[2] };
+}
+
+// The length of the way from point i to u behind it, by Gauss' five point rule.
+static double way(const Clip &c, const Curve &k, int i, double u) {
+	static const double node[3] = { 0, 0.5384693101056831, 0.9061798459386640 };
+	static const double weight[3] = { 0.5688888888888889, 0.4786286704993665, 0.2369268850561891 };
+	double half = u / 2, all = weight[0] * along(c, k, i, half, 1).length();
+	for (int j = 1; j < 3; j++) {
+		all += weight[j] * (along(c, k, i, half * (1 - node[j]), 1).length() + along(c, k, i, half * (1 + node[j]), 1).length());
+	}
+	return all * half;
+}
+
+// Where on its way a path is at t: behind which point, and how far to the next.
+static void find(const Clip &c, const Path &p, double t, int &i, double &u) {
+	const int last = p.place.count - 2;
+	float value;
+	value_at(c, p.share, nullptr, t, &value);
+	double share = value;
+	if (!p.even) {
+		if (!key_pair(&c.floats[p.place.time], p.place.count, p.place.sorted, share, i, u)) {
+			u = i > 0 ? 1 : 0;
+			i = i > 0 ? last : 0;
+		}
+		return;
+	}
+	if (share < 0 || share > 1) {
+		// past an end it goes on from the other one
+		share -= std::floor(share);
+	}
+	double to = share * p.reach.back();
+	i = std::min(last, std::max(0, int(std::lower_bound(p.reach.begin(), p.reach.end(), to) - p.reach.begin()) - 1));
+	double span = p.reach[i + 1] - p.reach[i];
+	to -= p.reach[i];
+	u = span > 0 ? std::min(1.0, to / span) : 0;
+	// Newton's steps on the length, kept between the bounds found so far
+	double low = 0, high = 1;
+	for (int n = 0; n < 40 && span > 0; n++) {
+		double off = way(c, p.place, i, u) - to;
+		if (std::fabs(off) <= 1e-5) {
+			break;
+		}
+		(off > 0 ? high : low) = u;
+		double speed = along(c, p.place, i, u, 1).length(), next = speed > 0 ? u - off / speed : -1;
+		u = next > low && next < high ? next : (low + high) / 2;
+	}
+}
+
+static void path_place(const Clip &c, const Path &p, double t, float *o) {
+	int i;
+	double u;
+	find(c, p, t, i, u);
+	V v = along(c, p.place, i, u, 0);
+	o[0] = float(v.x);
+	o[1] = float(v.y);
+	o[2] = float(v.z);
+}
+
+// Facing the way it goes with its side level: turned about z, then tipped.
+static void path_facing(const Clip &c, const Path &p, double t, float *o) {
+	int i;
+	double u;
+	find(c, p, t, i, u);
+	V d = along(c, p.place, i, u, 1);
+	double yaw = std::atan2(d.y, d.x) / 2, tip = -std::atan2(d.z, std::hypot(d.x, d.y)) / 2;
+	store(unit(Q{ 0, 0, std::sin(yaw), std::cos(yaw) } * Q{ 0, std::sin(tip), 0, std::cos(tip) } * p.turned), o);
+}
+
+// --------------------------------------------------------------------------------------------------------------- models
 
 struct Fill {
 	std::vector<Pose> pose;
@@ -866,6 +1011,8 @@ class ClipReader {
 	const Model *m;
 	int64_t taken = 0, most; // bytes of keys read so far: blocks can be shared, but a damaged file could name one for ever
 
+	const uint8_t *wanted = nullptr;
+
 	bool take(int64_t bytes) {
 		taken += bytes;
 		return taken <= most || r.fail("more keys than the file holds");
@@ -1209,6 +1356,9 @@ class ClipReader {
 		if (k.kind == CURVE_SPLINE_SHORT) {
 			return std::isfinite(k.offset + k.half);
 		}
+		if (k.kind == CURVE_PATH) {
+			return finite(c.paths[k.extra].place) && finite(c.paths[k.extra].share);
+		}
 		if (k.kind == CURVE_EULER) {
 			return finite(c.angles[k.extra]) && finite(c.angles[k.extra + 1]) && finite(c.angles[k.extra + 2]);
 		}
@@ -1244,7 +1394,7 @@ class ClipReader {
 			return !r.bad;
 		}
 		auto found = m->index.find(name);
-		if (found == m->index.end() || !m->bones[found->second].driven) {
+		if (found == m->index.end() || !(wanted ? wanted[found->second] != 0 : m->bones[found->second].driven != 0)) {
 			return true;
 		}
 		Channel ch;
@@ -1253,6 +1403,12 @@ class ClipReader {
 		if (!(keys ? keyed(r.get<int32_t>(p + 32), t_on, r_on, s_on, ch) : splined(p, shorts, t_on, r_on, s_on, ch))) {
 			return false;
 		}
+		add(ch, value, t_on, r_on, s_on, info);
+		return !r.bad;
+	}
+
+	// A channel with the value its parts have without keys.
+	void add(Channel &ch, int64_t value, bool t_on, bool r_on, bool s_on, ClipInfo &info) {
 		if (ch.t.kind > CURVE_CONSTANT || ch.r.kind > CURVE_CONSTANT || ch.s.kind > CURVE_CONSTANT) {
 			info.moving++;
 		}
@@ -1272,18 +1428,95 @@ class ClipReader {
 		if (s_on && ch.s.kind == CURVE_NONE && std::fabs(v[7]) < none) {
 			ch.s = constant(v + 7, 1);
 		}
+		put_channel(ch);
+	}
+
+	void put_channel(Channel &ch) {
 		if (ch.t.kind == CURVE_NONE && ch.r.kind == CURVE_NONE && ch.s.kind == CURVE_NONE) {
-			return true;
+			return;
 		}
 		ch.broken = !finite(ch.t) || !finite(ch.r) || !finite(ch.s);
 		for (Channel &old : c.channels) {
 			if (old.bone == ch.bone) {
 				old = ch; // the last one of a node counts
-				return true;
+				return;
 			}
 		}
 		c.channels.push_back(ch);
-		return true;
+	}
+
+	// An NiPathInterpolator: flags, bank direction, largest bank angle, smoothing, the axis that follows, points, shares.
+	bool path(int block, Channel &ch) {
+		int64_t at = r.block(block);
+		if (r.size(block) != 24) {
+			return r.fail("a path of another size");
+		}
+		uint32_t flags = r.get<uint16_t>(at);
+		int axis = r.get<int16_t>(at + 14);
+		int32_t place = r.get<int32_t>(at + 16), share = r.get<int32_t>(at + 20);
+		const uint32_t flips = 0x4, banks = 0x8, even = 0x10, follows = 0x20, backwards = 0x40;
+		if (place < 0 || share < 0) {
+			return true;
+		}
+		if (place >= r.count() || r.type(place) != "NiPosData" || share >= r.count() || r.type(share) != "NiFloatData") {
+			return r.fail("a path without its points");
+		}
+		if ((flags & follows) && (flags & (flips | banks))) {
+			return r.fail("a path that banks");
+		}
+		Keys points, shares;
+		int64_t p = r.block(place), s = r.block(share), p_end = p + r.size(place), s_end = s + r.size(share);
+		if (!take(p_end - p + s_end - s) || !key_group(p, p_end, 3, points) || !key_group(s, s_end, 1, shares)) {
+			return false;
+		}
+		if (points.time.size() < 2 || points.kind == 5 || shares.time.empty()) {
+			return true;
+		}
+		Path o;
+		o.place = curve_of(points, 3);
+		o.share = curve_of(shares, 1);
+		o.even = (flags & even) != 0;
+		o.facing = (flags & follows) != 0;
+		o.reach.push_back(0);
+		for (int i = 0; i + 1 < o.place.count; i++) {
+			o.reach.push_back(o.reach.back() + way(c, o.place, i, 1));
+		}
+		// a quarter about z or y brings the second or third axis onto the first, a half about z turns it round
+		const double q = std::sqrt(0.5);
+		if (flags & backwards) {
+			o.turned = o.turned * Q{ 0, 0, 1, 0 };
+		}
+		if (axis == 1) {
+			o.turned = o.turned * Q{ 0, 0, -q, q };
+		} else if (axis == 2) {
+			o.turned = o.turned * Q{ 0, q, 0, q };
+		}
+		ch.t.kind = CURVE_PATH;
+		ch.t.dim = 3;
+		ch.t.extra = int32_t(c.paths.size());
+		if (o.facing) {
+			ch.r = ch.t;
+			ch.r.dim = 4;
+		}
+		c.paths.push_back(std::move(o));
+		return !r.bad;
+	}
+
+	void done() {
+		// a clip that is asked channel by channel has no model at hand
+		for (Channel &ch : c.channels) {
+			if (ch.broken) {
+				const BoneDesc &b = m->bones[ch.bone];
+				ch.rest = int32_t(c.floats.size());
+				c.floats.insert(c.floats.end(), b.rest_position, b.rest_position + 3);
+				c.floats.insert(c.floats.end(), b.rest_rotation, b.rest_rotation + 4);
+				c.floats.push_back(b.scale);
+			}
+		}
+		c.channels.shrink_to_fit();
+		c.floats.shrink_to_fit();
+		c.shorts.shrink_to_fit();
+		c.angles.shrink_to_fit();
 	}
 
 	static bool same_ignoring_case(const std::string &a, const char *b) {
@@ -1301,8 +1534,8 @@ class ClipReader {
 	}
 
 public:
-	ClipReader(const uint8_t *bytes, int64_t length, const Model *p_model, Clip &p_clip) :
-			r(bytes, length), c(p_clip), m(p_model), most(length * 16) {}
+	ClipReader(const uint8_t *bytes, int64_t length, const Model *p_model, Clip &p_clip, const uint8_t *p_wanted = nullptr) :
+			r(bytes, length), c(p_clip), m(p_model), most(length * 16), wanted(p_wanted) {}
 
 	const char *why() const { return r.why; }
 
@@ -1353,10 +1586,46 @@ public:
 				return false;
 			}
 		}
-		c.channels.shrink_to_fit();
-		c.floats.shrink_to_fit();
-		c.shorts.shrink_to_fit();
-		c.angles.shrink_to_fit();
+		done();
+		return !r.bad;
+	}
+
+	bool controllers(const Controller *list, int count, ClipInfo &info) {
+		if (!r.header()) {
+			return false;
+		}
+		for (int i = 0; i < count; i++) {
+			const Controller &a = list[i];
+			if (a.bone < 0 || size_t(a.bone) >= m->bones.size() || a.interpolator < 0 || a.interpolator >= r.count()) {
+				return r.fail("a controller of nothing");
+			}
+			const std::string &type = r.type(a.interpolator);
+			int64_t at = r.block(a.interpolator);
+			Channel ch;
+			ch.bone = a.bone;
+			if (a.loop >= 0 || a.offset != 0 || a.scale != 1 || a.limit > 0) {
+				ch.clock = int32_t(c.clocks.size());
+				c.clocks.push_back({ a.offset, a.scale, a.begin, a.end, a.limit, a.loop });
+			}
+			if (type == "NiPathInterpolator") {
+				if (!path(a.interpolator, ch)) {
+					return false;
+				}
+				info.moving += ch.t.kind != CURVE_NONE;
+				put_channel(ch);
+			} else if (type == "NiTransformInterpolator") {
+				if (r.size(a.interpolator) != 36) {
+					return r.fail("an interpolator of another size");
+				}
+				if (!keyed(r.get<int32_t>(at + 32), true, true, true, ch)) {
+					return false;
+				}
+				add(ch, at, true, true, true, info);
+			} else {
+				return r.fail("an interpolator that is not known");
+			}
+		}
+		done();
 		return !r.bad;
 	}
 };
@@ -1400,6 +1669,115 @@ static const Clip *clip_sampled(Model *model, const Pose *poses, const uint8_t *
 	c->samples.assign(poses, poses + nb * size_t(frames));
 	c->sample_mask.assign(mask, mask + nb);
 	return keep(model, std::move(c));
+}
+
+template <typename F>
+static const Clip *load_alone(Clip *clip, ClipInfo *info, char *error, int32_t error_size, ClipReader &r, F read) {
+	static std::atomic<uint64_t> serials{ 0 };
+	std::unique_ptr<Clip> c(clip);
+	ClipInfo i = {};
+	if (!read(i)) {
+		if (error && error_size > 0) {
+			snprintf(error, size_t(error_size), "%s", r.why());
+		}
+		return nullptr;
+	}
+	c->serial = ++serials;
+	i.duration = c->duration;
+	i.loop = c->loop;
+	i.channels = int32_t(c->channels.size());
+	i.bytes = c->bytes();
+	if (info) {
+		*info = i;
+	}
+	return c.release();
+}
+
+const Clip *clip_load(const Model *model, const uint8_t *wanted, const uint8_t *bytes, int64_t length, const char *sequence, ClipInfo *info, char *error, int32_t error_size) {
+	Clip *c = new Clip;
+	ClipReader r(bytes, length > INT32_MAX ? 0 : length, model, *c, wanted);
+	return load_alone(c, info, error, error_size, r, [&](ClipInfo &i) { return r.read(sequence, i); });
+}
+
+const Clip *clip_controllers(const Model *model, const uint8_t *bytes, int64_t length, const Controller *controllers, int32_t count, ClipInfo *info, char *error, int32_t error_size) {
+	Clip *c = new Clip;
+	ClipReader r(bytes, length > INT32_MAX ? 0 : length, model, *c);
+	return load_alone(c, info, error, error_size, r, [&](ClipInfo &i) { return r.controllers(controllers, count, i); });
+}
+
+void clip_delete(const Clip *clip) { delete clip; }
+int clip_channels(const Clip *clip) { return int(clip->channels.size()); }
+int clip_bone(const Clip *clip, int channel) { return clip->channels[channel].bone; }
+
+int clip_parts(const Clip *clip, int channel) {
+	const Channel &ch = clip->channels[channel];
+	return (ch.t.kind != CURVE_NONE ? PART_T : 0) | (ch.r.kind != CURVE_NONE ? PART_R : 0) | (ch.s.kind != CURVE_NONE || ch.broken ? PART_S : 0);
+}
+
+static void part_at(const Clip &c, const Curve &k, bool rotation, double t, float *o) {
+	if (k.kind == CURVE_PATH) {
+		(rotation ? path_facing : path_place)(c, c.paths[k.extra], t, o);
+		return;
+	}
+	const Weights *w = nullptr;
+	if (k.kind == CURVE_SPLINE || k.kind == CURVE_SPLINE_SHORT) {
+		// A body asks for all its channels at one time, one after another, and most of them share a spline.
+		thread_local struct {
+			uint64_t serial = 0;
+			double t = 0;
+			int spline = 0;
+			Weights w = {};
+		} last;
+		if (last.serial != c.serial || last.t != t || last.spline != k.spline) {
+			spline_weights(c.splines[k.spline], t, last.w);
+			last.serial = c.serial;
+			last.t = t;
+			last.spline = k.spline;
+		}
+		w = &last.w - k.spline;
+	}
+	if (rotation) {
+		rotation_at(c, k, w, t, o);
+	} else {
+		value_at(c, k, w, t, o);
+	}
+}
+
+void clip_part(const Clip *clip, int channel, Part part, double time, float *out) {
+	const Clip &c = *clip;
+	const Channel &ch = c.channels[channel];
+	double t = ch.clock >= 0 ? c.clocks[ch.clock].at(time) : time;
+	if (ch.broken) {
+		// as in apply()
+		float all[8] = {};
+		if (ch.t.kind != CURVE_NONE) {
+			part_at(c, ch.t, false, t, all);
+		}
+		if (ch.r.kind != CURVE_NONE) {
+			part_at(c, ch.r, true, t, all + 3);
+		}
+		if (ch.s.kind != CURVE_NONE) {
+			part_at(c, ch.s, false, t, all + 7);
+		}
+		float whole = 0;
+		for (float v : all) {
+			whole += v;
+		}
+		const float *rest = &c.floats[ch.rest];
+		if (!std::isfinite(whole)) {
+			if (part == PART_S) {
+				out[0] = 0;
+			} else {
+				memcpy(out, part == PART_T ? rest : rest + 3, sizeof(float) * (part == PART_T ? 3 : 4));
+			}
+			return;
+		}
+		if (part == PART_S && ch.s.kind == CURVE_NONE) {
+			out[0] = rest[7];
+			return;
+		}
+	}
+	part_at(c, part == PART_T ? ch.t : part == PART_R ? ch.r : ch.s, part == PART_R, t, out);
 }
 
 const Api *api() {

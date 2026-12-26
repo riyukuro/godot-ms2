@@ -144,6 +144,7 @@ protected:
 public:
 	static int64_t get_api();
 	static int64_t get_body_api();
+	static int64_t get_clip_api(); // ms2_pose_clips.h; makes no server
 	static Ref<Texture2D> get_texture();
 	static void set_camera(Camera3D *p_camera);
 	static PackedFloat64Array get_stats();
