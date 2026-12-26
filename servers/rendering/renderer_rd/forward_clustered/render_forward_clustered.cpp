@@ -1196,20 +1196,23 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 	//fill list
 
+	const float sort_sphere_start = p_render_data->scene_data->cam_orthogonal ? p_render_data->scene_data->cam_projection.get_z_near() : 0.0f;
 	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
 		GeometryInstanceForwardClustered *inst = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i]);
 
-		Vector3 center = inst->transform.origin;
-		if (p_render_data->scene_data->cam_orthogonal) {
-			if (inst->use_aabb_center) {
-				center = inst->transformed_aabb.get_support(-near_plane.normal);
+		if (!inst->update_sort_sphere_depth(p_render_data->scene_data->cam_transform, sort_sphere_start)) {
+			Vector3 center = inst->transform.origin;
+			if (p_render_data->scene_data->cam_orthogonal) {
+				if (inst->use_aabb_center) {
+					center = inst->transformed_aabb.get_support(-near_plane.normal);
+				}
+				inst->depth = near_plane.distance_to(center) - inst->sorting_offset;
+			} else {
+				if (inst->use_aabb_center) {
+					center = inst->transformed_aabb.position + (inst->transformed_aabb.size * 0.5);
+				}
+				inst->depth = p_render_data->scene_data->cam_transform.origin.distance_to(center) - inst->sorting_offset;
 			}
-			inst->depth = near_plane.distance_to(center) - inst->sorting_offset;
-		} else {
-			if (inst->use_aabb_center) {
-				center = inst->transformed_aabb.position + (inst->transformed_aabb.size * 0.5);
-			}
-			inst->depth = p_render_data->scene_data->cam_transform.origin.distance_to(center) - inst->sorting_offset;
 		}
 		if (unlikely(!Math::is_finite(inst->depth))) {
 			// The sorts below read past the start of the list when a depth is NaN, as NaN compares false with everything.

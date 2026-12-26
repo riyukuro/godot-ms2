@@ -50,6 +50,7 @@ public:
 	virtual void set_mesh_instance(RID p_mesh_instance) = 0;
 	virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) = 0;
 	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) = 0;
+	virtual void set_sort_sphere(bool p_enable, const Vector3 &p_center, float p_radius) {}
 	virtual void set_lod_bias(float p_lod_bias) = 0;
 	virtual void set_layer_mask(uint32_t p_layer_mask) = 0;
 	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) = 0;
@@ -103,6 +104,9 @@ public:
 	float lod_bias = 0.0;
 	float sorting_offset = 0.0;
 	bool use_aabb_center = true;
+	bool use_sort_sphere = false; // sort by the nearest point of a sphere along the view, not by the distance to a point
+	Vector3 sort_center; // in the instance's space
+	float sort_radius = 0.0;
 
 	uint32_t layer_mask = 1;
 	bool rt_shadow_caster = true; // RendererSceneCull::is_shadow_cast_by(..., SHADOW_RENDERER_PATH_TRACER).
@@ -150,6 +154,21 @@ public:
 	virtual void set_mesh_instance(RID p_mesh_instance) override;
 	virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override;
+	virtual void set_sort_sphere(bool p_enable, const Vector3 &p_center, float p_radius) override;
+
+	// Sets the depth from the sort sphere: how far its centre is along the view, less its radius and the sorting offset.
+	// The radius is scaled by the length of the instance's x axis, and counts the other way in a mirrored one.
+	// p_start: how far along the view the caller counts its other depths from, its near plane for an orthogonal camera.
+	// False when there is no sphere or the depth is not finite: the depth is then the caller's to set.
+	_FORCE_INLINE_ bool update_sort_sphere_depth(const Transform3D &p_cam_transform, float p_start) {
+		if (likely(!use_sort_sphere)) {
+			return false;
+		}
+		const float scale = transform.basis.get_column(Vector3::AXIS_X).length();
+		const Vector3 to_center = transform.xform(sort_center) - p_cam_transform.origin;
+		depth = -p_cam_transform.basis.get_column(Vector3::AXIS_Z).dot(to_center) - (mirror ? -scale : scale) * sort_radius - p_start - sorting_offset;
+		return likely(Math::is_finite(depth));
+	}
 	virtual void set_lod_bias(float p_lod_bias) override;
 	virtual void set_layer_mask(uint32_t p_layer_mask) override;
 	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) override;

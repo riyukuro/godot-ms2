@@ -756,6 +756,10 @@ public:
 	virtual void instance_set_scenario(RID p_instance, RID p_scenario) = 0;
 	virtual void instance_set_layer_mask(RID p_instance, uint32_t p_mask) = 0;
 	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+	// Sorts the instance by a sphere in its own space (see RenderGeometryInstanceBase). Not bound to scripts.
+	virtual void instance_set_sort_sphere(RID p_instance, bool p_enable, const Vector3 &p_center, float p_radius) = 0;
+	// The sphere is merged from one for each bone, whenever the skeleton moves (renderer_scene_cull.cpp). Until instance_set_sort_sphere.
+	virtual void instance_set_sort_bones(RID p_instance, const Vector<int32_t> &p_binds, const Vector<float> &p_spheres, const Transform3D &p_frame) = 0;
 	virtual void instance_set_transform(RID p_instance, const Transform3D &p_transform) = 0;
 	virtual void instance_attach_object_instance_id(RID p_instance, ObjectID p_id) = 0;
 	virtual void instance_set_blend_shape_weight(RID p_instance, int p_shape, float p_weight) = 0;

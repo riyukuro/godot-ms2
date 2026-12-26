@@ -824,6 +824,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_transform(instance->transform, instance->aabb, instance->transformed_aabb);
 				geom->geometry_instance->set_layer_mask(instance->layer_mask);
 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+				geom->geometry_instance->set_sort_sphere(instance->use_sort_sphere, instance->sort_center, instance->sort_radius);
 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
 				geom->geometry_instance->set_transparency(instance->transparency);
 				geom->geometry_instance->set_use_baked_light(instance->baked_light);
@@ -1065,6 +1066,94 @@ void RendererSceneCull::instance_set_pivot_data(RID p_instance, float p_sorting_
 		InstanceDecalData *decal = static_cast<InstanceDecalData *>(instance->base_data);
 		RSG::texture_storage->decal_instance_set_sorting_offset(decal->instance, instance->sorting_offset);
 	}
+}
+
+void RendererSceneCull::_set_sort_sphere(Instance *p_instance, bool p_enable, const Vector3 &p_center, float p_radius) const {
+	p_instance->use_sort_sphere = p_enable;
+	p_instance->sort_center = p_center;
+	p_instance->sort_radius = p_radius;
+
+	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && p_instance->base_data) {
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
+		ERR_FAIL_NULL(geom->geometry_instance);
+		geom->geometry_instance->set_sort_sphere(p_enable, p_center, p_radius);
+	}
+}
+
+void RendererSceneCull::instance_set_sort_sphere(RID p_instance, bool p_enable, const Vector3 &p_center, float p_radius) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	if (!instance) {
+		return; // Freed since: the sphere of a moving body is set from its last pose.
+	}
+
+	memdelete(instance->sort_bones);
+	instance->sort_bones = nullptr;
+	_set_sort_sphere(instance, p_enable, p_center, p_radius);
+}
+
+bool RendererSceneCull::instance_get_sort_sphere(RID p_instance, Vector3 &r_world_center, float &r_world_radius, float &r_sorting_offset) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	if (!instance) {
+		return false;
+	}
+	update_dirty_instances(); // As before a draw.
+
+	const SortSphere at = SortSphere{ instance->sort_center, instance->sort_radius }.xform(instance->transform);
+	r_world_center = at.center;
+	r_world_radius = at.radius;
+	r_sorting_offset = instance->sorting_offset;
+	return instance->use_sort_sphere;
+}
+
+// p_spheres: 8 floats for each bind. The center of its bone's sphere and the bone's x axis, both as the bind's inverse leaves
+// them, the radius, and -1 for a bind that mirrors, else 1.
+void RendererSceneCull::instance_set_sort_bones(RID p_instance, const Vector<int32_t> &p_binds, const Vector<float> &p_spheres, const Transform3D &p_frame) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	if (!instance) {
+		return;
+	}
+	ERR_FAIL_COND(p_binds.is_empty() || p_spheres.size() != p_binds.size() * 8);
+
+	if (!instance->sort_bones) {
+		instance->sort_bones = memnew(SortBones);
+	}
+	instance->sort_bones->frame = p_frame;
+	instance->sort_bones->bones.resize(p_binds.size());
+	const float *f = p_spheres.ptr();
+	for (int i = 0; i < p_binds.size(); i++, f += 8) {
+		SortBones::Bone &bone = instance->sort_bones->bones[i];
+		bone.index = p_binds[i];
+		bone.sphere = { Vector3(f[0], f[1], f[2]), f[6] };
+		bone.axis = Vector3(f[3], f[4], f[5]);
+		bone.sign = f[7];
+	}
+	_instance_queue_update(instance, true);
+}
+
+void RendererSceneCull::_update_sort_bones(Instance *p_instance) const {
+	const SortBones &sort = *p_instance->sort_bones;
+	const int count = p_instance->skeleton.is_valid() ? RSG::mesh_storage->skeleton_get_bone_count(p_instance->skeleton) : 0;
+
+	SortSphere all;
+	bool first = true;
+	for (const SortBones::Bone &bone : sort.bones) {
+		if (bone.index < 0 || bone.index >= count) {
+			_set_sort_sphere(p_instance, false, Vector3(), 0); // Not the skeleton the bones are of (or not yet).
+			return;
+		}
+		// The skeleton holds pose * bind; the spheres are given behind the bind.
+		const Transform3D pose = RSG::mesh_storage->skeleton_bone_get_transform(p_instance->skeleton, bone.index);
+		const float scale = pose.basis.xform(bone.axis).length() * (pose.basis.determinant() < 0 ? -bone.sign : bone.sign);
+		const SortSphere at = { pose.xform(bone.sphere.center), scale * bone.sphere.radius };
+		if (first) {
+			all = at;
+			first = false;
+		} else {
+			all.merge(at);
+		}
+	}
+	all = all.xform(sort.frame);
+	_set_sort_sphere(p_instance, true, all.center, all.radius);
 }
 
 void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
@@ -4378,6 +4467,9 @@ void RendererSceneCull::render_particle_colliders() {
 void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	if (p_instance->update_aabb) {
 		_update_instance_aabb(p_instance);
+		if (p_instance->sort_bones) {
+			_update_sort_bones(p_instance); // A skeleton that moved updates the AABB too.
+		}
 	}
 
 	if (p_instance->update_dependencies) {

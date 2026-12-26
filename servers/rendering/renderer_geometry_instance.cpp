@@ -85,6 +85,12 @@ void RenderGeometryInstanceBase::set_pivot_data(float p_sorting_offset, bool p_u
 	use_aabb_center = p_use_aabb_center;
 }
 
+void RenderGeometryInstanceBase::set_sort_sphere(bool p_enable, const Vector3 &p_center, float p_radius) {
+	use_sort_sphere = p_enable;
+	sort_center = p_center;
+	sort_radius = p_radius;
+}
+
 void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
 	lod_bias = p_lod_bias;
 }

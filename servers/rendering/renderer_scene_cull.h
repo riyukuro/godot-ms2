@@ -45,6 +45,7 @@
 #include "servers/rendering/rendering_method.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/sort_sphere.h"
 #include "servers/rendering/storage/utilities.h"
 
 class RenderingLightCuller;
@@ -494,6 +495,10 @@ public:
 		// sorting
 		float sorting_offset = 0.0;
 		bool use_aabb_center = true;
+		bool use_sort_sphere = false;
+		float sort_radius = 0.0;
+		Vector3 sort_center;
+		SortBones *sort_bones = nullptr; // The sort sphere follows the skeleton.
 
 		Vector<Color> lightmap_target_sh; //target is used for incrementally changing the SH over time, this avoids pops in some corner cases and when going interior <-> exterior
 
@@ -629,6 +634,7 @@ public:
 		~Instance() {
 			memdelete(base_data);
 			memdelete(custom_aabb);
+			memdelete(sort_bones);
 		}
 	};
 
@@ -1062,6 +1068,11 @@ public:
 	virtual void instance_set_scenario(RID p_instance, RID p_scenario);
 	virtual void instance_set_layer_mask(RID p_instance, uint32_t p_mask);
 	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center);
+	virtual void instance_set_sort_sphere(RID p_instance, bool p_enable, const Vector3 &p_center, float p_radius);
+	virtual void instance_set_sort_bones(RID p_instance, const Vector<int32_t> &p_binds, const Vector<float> &p_spheres, const Transform3D &p_frame);
+	virtual bool instance_get_sort_sphere(RID p_instance, Vector3 &r_world_center, float &r_world_radius, float &r_sorting_offset);
+	void _set_sort_sphere(Instance *p_instance, bool p_enable, const Vector3 &p_center, float p_radius) const;
+	void _update_sort_bones(Instance *p_instance) const;
 	virtual void instance_set_transform(RID p_instance, const Transform3D &p_transform);
 	virtual void instance_attach_object_instance_id(RID p_instance, ObjectID p_id);
 	virtual void instance_set_blend_shape_weight(RID p_instance, int p_shape, float p_weight);
