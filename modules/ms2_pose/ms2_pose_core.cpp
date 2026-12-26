@@ -220,14 +220,10 @@ struct Clip {
 	std::vector<int16_t> shorts;
 	std::vector<Path> paths;
 	std::vector<Clock> clocks;
-	uint64_t serial = 0; // of a clip asked channel by channel: no other ever has it
-	// a sampled clip instead of curves
-	int32_t frames = 0;
-	std::vector<Pose> samples;
-	std::vector<uint8_t> sample_mask;
+	uint64_t serial = 0; // no other clip ever has it: what a thread keeps of the last channel it asked for goes by it
 
 	int64_t bytes() const {
-		return int64_t(sizeof(Clip) + channels.capacity() * sizeof(Channel) + angles.capacity() * sizeof(Curve) + splines.capacity() * sizeof(Spline) + floats.capacity() * 4 + shorts.capacity() * 2 + paths.capacity() * sizeof(Path) + clocks.capacity() * sizeof(Clock) + samples.capacity() * sizeof(Pose) + sample_mask.capacity());
+		return int64_t(sizeof(Clip) + channels.capacity() * sizeof(Channel) + angles.capacity() * sizeof(Curve) + splines.capacity() * sizeof(Spline) + floats.capacity() * 4 + shorts.capacity() * 2 + paths.capacity() * sizeof(Path) + clocks.capacity() * sizeof(Clock));
 	}
 };
 
@@ -548,31 +544,6 @@ static void model_free(Model *model) { delete model; }
 
 // The bones a clip has keys for, at t, over `o`; what each has is or-ed into `mask`. With `only`, the bones marked there and no other.
 static void apply(const Model *m, const Clip &c, double t, Pose *o, uint8_t *mask, const uint8_t *only = nullptr) {
-	if (c.frames > 0) {
-		const int nb = int(c.sample_mask.size());
-		double at = c.duration > 0 ? std::min(1.0, std::max(0.0, t / c.duration)) * (c.frames - 1) : 0;
-		int i = std::min(int(at), c.frames - 1), j = std::min(i + 1, c.frames - 1);
-		float u = float(at - i);
-		const Pose *a = &c.samples[size_t(i) * nb], *b = &c.samples[size_t(j) * nb];
-		for (int k = 0; k < nb; k++) {
-			uint8_t part = only && !only[k] ? 0 : c.sample_mask[k];
-			if (part & PART_T) {
-				for (int d = 0; d < 3; d++) {
-					o[k].t[d] = a[k].t[d] + (b[k].t[d] - a[k].t[d]) * u;
-				}
-			}
-			if (part & PART_R) {
-				store(slerp(load(a[k].q), load(b[k].q), u), o[k].q);
-			}
-			if (part & PART_S) {
-				o[k].s = a[k].s + (b[k].s - a[k].s) * u;
-			}
-			if (mask) {
-				mask[k] |= part;
-			}
-		}
-		return;
-	}
 	Weights few[8];
 	std::vector<Weights> many;
 	Weights *w = few;
@@ -588,6 +559,23 @@ static void apply(const Model *m, const Clip &c, double t, Pose *o, uint8_t *mas
 			continue;
 		}
 		Pose &p = o[ch.bone];
+		if (ch.clock >= 0 || ch.t.kind == CURVE_PATH || ch.r.kind == CURVE_PATH) {
+			// A controller's own time or way: the weights above are not its.
+			const int i = int(&ch - c.channels.data()), has = clip_parts(&c, i);
+			if (has & PART_T) {
+				clip_part(&c, i, PART_T, t, p.t);
+			}
+			if (has & PART_R) {
+				clip_part(&c, i, PART_R, t, p.q);
+			}
+			if (has & PART_S) {
+				clip_part(&c, i, PART_S, t, &p.s);
+			}
+			if (mask) {
+				mask[ch.bone] |= uint8_t(has);
+			}
+			continue;
+		}
 		uint8_t part = 0;
 		if (ch.t.kind != CURVE_NONE) {
 			value_at(c, ch.t, w, t, p.t);
@@ -1630,21 +1618,25 @@ public:
 	}
 };
 
+static uint64_t next_serial() {
+	static std::atomic<uint64_t> serials{ 0 };
+	return ++serials;
+}
+
 static const Clip *keep(Model *m, std::unique_ptr<Clip> c) {
+	c->serial = next_serial();
 	const Clip *o = c.get();
 	std::lock_guard<std::mutex> g(m->lock);
 	m->clips.push_back(std::move(c));
 	return o;
 }
 
-static const Clip *clip_read(Model *model, const uint8_t *bytes, int64_t length, const char *sequence, ClipInfo *info, char *error, int32_t error_size) {
-	if (length > INT32_MAX) {
-		length = 0;
-	}
+template <typename F>
+static const Clip *clip_of(Model *model, const uint8_t *bytes, int64_t length, ClipInfo *info, char *error, int32_t error_size, F read) {
 	auto c = std::make_unique<Clip>();
-	ClipReader r(bytes, length, model, *c);
+	ClipReader r(bytes, length > INT32_MAX ? 0 : length, model, *c);
 	ClipInfo i = {};
-	if (!r.read(sequence, i)) {
+	if (!read(r, *c, i)) {
 		if (error && error_size > 0) {
 			snprintf(error, size_t(error_size), "%s", r.why());
 		}
@@ -1660,20 +1652,20 @@ static const Clip *clip_read(Model *model, const uint8_t *bytes, int64_t length,
 	return keep(model, std::move(c));
 }
 
-static const Clip *clip_sampled(Model *model, const Pose *poses, const uint8_t *mask, int32_t frames, double duration, int32_t loop) {
-	auto c = std::make_unique<Clip>();
-	size_t nb = model->bones.size();
-	c->duration = duration;
-	c->loop = loop;
-	c->frames = frames;
-	c->samples.assign(poses, poses + nb * size_t(frames));
-	c->sample_mask.assign(mask, mask + nb);
-	return keep(model, std::move(c));
+static const Clip *clip_read(Model *model, const uint8_t *bytes, int64_t length, const char *sequence, ClipInfo *info, char *error, int32_t error_size) {
+	return clip_of(model, bytes, length, info, error, error_size, [&](ClipReader &r, Clip &, ClipInfo &i) { return r.read(sequence, i); });
+}
+
+static const Clip *clip_own(Model *model, const uint8_t *bytes, int64_t length, const Controller *controllers, int32_t count, double duration, int32_t loop, ClipInfo *info, char *error, int32_t error_size) {
+	return clip_of(model, bytes, length, info, error, error_size, [&](ClipReader &r, Clip &c, ClipInfo &i) {
+		c.duration = duration;
+		c.loop = loop;
+		return r.controllers(controllers, count, i);
+	});
 }
 
 template <typename F>
 static const Clip *load_alone(Clip *clip, ClipInfo *info, char *error, int32_t error_size, ClipReader &r, F read) {
-	static std::atomic<uint64_t> serials{ 0 };
 	std::unique_ptr<Clip> c(clip);
 	ClipInfo i = {};
 	if (!read(i)) {
@@ -1682,7 +1674,7 @@ static const Clip *load_alone(Clip *clip, ClipInfo *info, char *error, int32_t e
 		}
 		return nullptr;
 	}
-	c->serial = ++serials;
+	c->serial = next_serial();
 	i.duration = c->duration;
 	i.loop = c->loop;
 	i.channels = int32_t(c->channels.size());
@@ -1781,7 +1773,7 @@ void clip_part(const Clip *clip, int channel, Part part, double time, float *out
 }
 
 const Api *api() {
-	static const Api a = { 2, int32_t(sizeof(State)), model_create, model_free, clip_read, clip_sampled, clip_fill, clip_free, pose_bones, pose_bone, clip_locals, clip_bounds, palette, leave };
+	static const Api a = { 3, int32_t(sizeof(State)), model_create, model_free, clip_read, clip_own, clip_fill, clip_free, pose_bones, pose_bone, clip_locals, clip_bounds, palette, leave };
 	return &a;
 }
 

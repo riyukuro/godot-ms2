@@ -132,8 +132,9 @@ struct Api {
 	// Reads the sequence `sequence` (by name, else ignoring case, else the first) of a kf file. The clip belongs to the model.
 	// Null when the file cannot be read, with the reason in `error`.
 	const Clip *(*clip_read)(Model *model, const uint8_t *bytes, int64_t length, const char *sequence, ClipInfo *info, char *error, int32_t error_size);
-	// A clip from poses sampled evenly over `duration`, frames * bone_count of them; mask: per bone 1 position, 2 rotation, 4 scale.
-	const Clip *(*clip_sampled)(Model *model, const Pose *poses, const uint8_t *mask, int32_t frames, double duration, int32_t loop);
+	// The transform controllers `controllers` of a nif as one clip of `duration` seconds. The clip belongs to the model; null with
+	// the reason in `error` when the file cannot be read.
+	const Clip *(*clip_own)(Model *model, const uint8_t *bytes, int64_t length, const Controller *controllers, int32_t count, double duration, int32_t loop, ClipInfo *info, char *error, int32_t error_size);
 	// The clip whose first frame the bones take that neither the playing clip nor one before it has keys for; later clips fill
 	// what is still missing.
 	void (*clip_fill)(Model *model, const Clip *clip);
