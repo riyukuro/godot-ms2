@@ -693,6 +693,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				offset += uniform_sizes[i];
 			}
 
+			r_gen_code.uniform_data_end = offset;
 			r_gen_code.uniform_total_size = offset;
 
 			if (r_gen_code.uniform_total_size % 16 != 0) { //UBO sizes must be multiples of 16

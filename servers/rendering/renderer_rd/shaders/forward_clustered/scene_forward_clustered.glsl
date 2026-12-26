@@ -122,7 +122,32 @@ layout(location = 7) out vec4 screen_position;
 layout(location = 8) out vec4 prev_screen_position;
 #endif
 
-#ifdef MATERIAL_UNIFORMS_USED
+#ifdef MATERIAL_TABLE_USED
+// The materials of all table shaders are in this set, see material_table.h. Every declaration is in both stages, used or
+// not: the set has to fit each of the shaders.
+#extension GL_EXT_nonuniform_qualifier : enable
+#extension GL_EXT_samplerless_texture_functions : enable
+/* clang-format off */
+struct MaterialUniforms {
+#MATERIAL_UNIFORMS
+};
+/* clang-format on */
+layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) buffer restrict readonly MaterialTableBuffer {
+	MaterialUniforms data[];
+}
+material_table;
+layout(set = MATERIAL_UNIFORM_SET, binding = 1) uniform texture2DArray material_textures_2d_array[MATERIAL_TABLE_2D_ARRAYS];
+layout(set = MATERIAL_UNIFORM_SET, binding = 2) uniform texture3D material_textures_3d[MATERIAL_TABLE_3D];
+layout(set = MATERIAL_UNIFORM_SET, binding = 3) uniform texture2D material_textures_2d[];
+
+// Not called. An array without a size is one of the size 1 to the compiler where no variable picks from it.
+ivec2 material_texture_2d_size(uint p_texture) {
+	return textureSize(material_textures_2d[p_texture], 0);
+}
+
+uint material_row;
+#define material material_table.data[material_row]
+#elif defined(MATERIAL_UNIFORMS_USED)
 /* clang-format off */
 layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms {
 #MATERIAL_UNIFORMS
@@ -788,6 +813,11 @@ void main() {
 
 	instance_index_interp = instance_index;
 
+#ifdef MATERIAL_TABLE_USED
+	material_row = uint(instances.data[instance_index].compressed_aabb_position_pad.w);
+	MATERIAL_TABLE_LOAD_FLAGS
+#endif
+
 #ifdef MOTION_VECTORS
 	// Previous vertex.
 	vec3 prev_vertex;
@@ -1016,7 +1046,32 @@ float scene_depth_fetch() {
 #define LIGHT_TRANSMITTANCE_USED
 #endif
 
-#ifdef MATERIAL_UNIFORMS_USED
+#ifdef MATERIAL_TABLE_USED
+// The materials of all table shaders are in this set, see material_table.h. Every declaration is in both stages, used or
+// not: the set has to fit each of the shaders.
+#extension GL_EXT_nonuniform_qualifier : enable
+#extension GL_EXT_samplerless_texture_functions : enable
+/* clang-format off */
+struct MaterialUniforms {
+#MATERIAL_UNIFORMS
+};
+/* clang-format on */
+layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) buffer restrict readonly MaterialTableBuffer {
+	MaterialUniforms data[];
+}
+material_table;
+layout(set = MATERIAL_UNIFORM_SET, binding = 1) uniform texture2DArray material_textures_2d_array[MATERIAL_TABLE_2D_ARRAYS];
+layout(set = MATERIAL_UNIFORM_SET, binding = 2) uniform texture3D material_textures_3d[MATERIAL_TABLE_3D];
+layout(set = MATERIAL_UNIFORM_SET, binding = 3) uniform texture2D material_textures_2d[];
+
+// Not called. An array without a size is one of the size 1 to the compiler where no variable picks from it.
+ivec2 material_texture_2d_size(uint p_texture) {
+	return textureSize(material_textures_2d[p_texture], 0);
+}
+
+uint material_row;
+#define material material_table.data[material_row]
+#elif defined(MATERIAL_UNIFORMS_USED)
 /* clang-format off */
 layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms {
 #MATERIAL_UNIFORMS
@@ -1169,6 +1224,11 @@ vec3 encode24(vec3 v) {
 
 void fragment_shader(in SceneData scene_data) {
 	uint instance_index = instance_index_interp;
+
+#ifdef MATERIAL_TABLE_USED
+	material_row = uint(instances.data[instance_index].compressed_aabb_position_pad.w);
+	MATERIAL_TABLE_LOAD_FLAGS
+#endif
 
 #ifdef PREMUL_ALPHA_USED
 	float premul_alpha = 1.0;

@@ -79,6 +79,7 @@ public:
 		Vector<Texture> texture_uniforms;
 
 		Vector<uint32_t> uniform_offsets;
+		uint32_t uniform_data_end = 0; // End of the last uniform, before the rounding of uniform_total_size.
 		uint32_t uniform_total_size = 0;
 		String uniforms;
 		String stage_globals[STAGE_MAX];

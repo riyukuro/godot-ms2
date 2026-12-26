@@ -1183,7 +1183,8 @@ void MaterialStorage::MaterialData::free_parameters_uniform_set(RID p_uniform_se
 }
 
 bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material) {
-	if ((uint32_t)ubo_data[p_use_linear_color].size() != p_ubo_size) {
+	// The buffer is missing at an unchanged size when the material was in the material table before.
+	if ((uint32_t)ubo_data[p_use_linear_color].size() != p_ubo_size || (p_ubo_size > 0 && uniform_buffer[p_use_linear_color].is_null())) {
 		p_uniform_dirty = true;
 		if (uniform_buffer[p_use_linear_color].is_valid()) {
 			RD::get_singleton()->free_rid(uniform_buffer[p_use_linear_color]);
@@ -1276,6 +1277,35 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 	RD::get_singleton()->uniform_set_set_invalidation_callback(uniform_set, MaterialStorage::_material_uniform_set_erased, &self);
 
 	return true;
+}
+
+bool MaterialStorage::MaterialData::update_parameters_table(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_row_size, bool p_use_linear_color) {
+	Vector<uint8_t> &data = ubo_data[p_use_linear_color];
+	if (uniform_buffer[p_use_linear_color].is_valid()) {
+		// The shader had a set per material before.
+		RD::get_singleton()->free_rid(uniform_buffer[p_use_linear_color]);
+		uniform_buffer[p_use_linear_color] = RID();
+	}
+	if ((uint32_t)data.size() != p_row_size) {
+		p_uniform_dirty = true;
+		p_textures_dirty = true; // Their numbers are in the row.
+		data.resize(p_row_size);
+		memset(data.ptrw(), 0, p_row_size);
+	}
+	if (p_uniform_dirty) {
+		update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, data.ptrw(), data.size(), p_use_linear_color);
+	}
+	if (texture_cache.size() != p_texture_uniforms.size()) {
+		texture_cache.resize(p_texture_uniforms.size());
+		p_textures_dirty = true;
+	}
+	if (p_textures_dirty) {
+		render_target_cache.clear();
+		if (!texture_cache.is_empty()) {
+			update_textures(p_parameters, p_default_texture_params, p_texture_uniforms, texture_cache.ptrw(), p_use_linear_color, true);
+		}
+	}
+	return p_uniform_dirty || p_textures_dirty;
 }
 
 void MaterialStorage::MaterialData::set_as_used() {
@@ -2548,6 +2578,10 @@ void MaterialStorage::_material_queue_update(Material *material, bool p_uniform,
 }
 
 void MaterialStorage::_update_queued_materials() {
+	if (before_material_updates) {
+		before_material_updates();
+	}
+
 	SelfList<Material>::List copy;
 	{
 		MutexLock lock(material_update_list_mutex);

@@ -465,6 +465,16 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 	bool should_request_redraw = false;
 
+	RID batch_buffer;
+	for (uint32_t i = 0; i < RENDER_LIST_MAX; i++) {
+		// Shadow passes after the first of a frame start in the middle of their list.
+		const uintptr_t first = uintptr_t(render_list[i].elements.ptr());
+		const uintptr_t start = uintptr_t(p_params->elements);
+		if (first != 0 && start >= first && start < first + render_list[i].elements.size() * sizeof(GeometryInstanceSurfaceDataCache *)) {
+			batch_buffer = scene_state.batch_buffer[i];
+		}
+	}
+
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
@@ -505,6 +515,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				material_uniform_set = surf->material_uniform_set;
 				shader = surf->shader;
 				surf->material->set_as_used();
+				if (element_info.batched) {
+					const uint32_t batch_end = MIN(i + element_info.repeat, p_to_element);
+					for (uint32_t j = i + 1; j < batch_end; j++) {
+						p_params->elements[j]->material->set_as_used();
+					}
+				}
 #ifdef DEBUG_ENABLED
 			}
 #endif
@@ -514,6 +530,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		if (!mesh_surface) {
 			continue;
 		}
+
+		if (shader->uses_material_table) {
+			material_uniform_set = scene_shader.material_table.get_uniform_set();
+		}
+		MeshPool::Page *batch_page = element_info.batched ? surf->batch_slice->page : nullptr;
 
 		//request a redraw if one of the shaders uses TIME
 		if (shader->uses_time) {
@@ -632,7 +653,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			RD::VertexFormatID vertex_format = -1;
 			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
 			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
-			if (surf->owner->mesh_instance.is_valid()) {
+			if (batch_page) {
+				mesh_storage->mesh_pool_get_vertex_arrays_and_format(batch_page, input_mask, pipeline_motion_vectors, vertex_array_rd, vertex_format);
+			} else if (surf->owner->mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
 			} else {
 				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
@@ -670,7 +693,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 
 		if (pipeline_valid) {
-			if (!emulate_point_size) {
+			if (batch_page) {
+				index_array_rd = batch_page->index_array;
+			} else if (!emulate_point_size) {
 				index_array_rd = mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
 			} else {
 				index_array_rd = RID();
@@ -715,6 +740,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				push_constant.multimesh_motion_vectors_previous_offset = 0;
 			}
 
+			if (batch_page) {
+				push_constant.base_index = 0; // The first instance of each command counts from the start of the list.
+			}
+
 			size_t push_constant_size = 0;
 			if (pipeline_key.ubershader) {
 				push_constant_size = sizeof(SceneState::PushConstant);
@@ -734,7 +763,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
 
-			if (emulate_point_size) {
+			if (batch_page) {
+				RD::get_singleton()->draw_list_draw_indirect(draw_list, true, batch_buffer, (i + p_params->element_offset) * sizeof(SceneState::BatchCommand), MIN(element_info.repeat, p_to_element - i), sizeof(SceneState::BatchCommand));
+			} else if (emulate_point_size) {
 				if (indirect) {
 					WARN_PRINT("Indirect draws are not supported when emulating point size.");
 				}
@@ -936,6 +967,52 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 	}
 }
 
+// Whether two neighbours of a list are the same draw but for their mesh range and the row of their material.
+bool RenderForwardClustered::_can_batch(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b) {
+	return p_a->batch_slice->page == p_b->batch_slice->page &&
+			p_a->shader == p_b->shader && p_a->shader_shadow == p_b->shader_shadow &&
+			p_a->owner->mirror == p_b->owner->mirror && p_a->owner->base_flags == p_b->owner->base_flags &&
+			p_a->flags == p_b->flags && p_a->color_pass_inclusion_mask == p_b->color_pass_inclusion_mask &&
+			p_a->material->material_feedback_rid.is_valid() == p_b->material->material_feedback_rid.is_valid();
+}
+
+void RenderForwardClustered::_upload_batch_commands(RenderListType p_render_list) {
+	if (!scene_state.batch_dirty[p_render_list]) {
+		return;
+	}
+	scene_state.batch_dirty[p_render_list] = false;
+	const LocalVector<SceneState::BatchCommand> &commands = scene_state.batch_commands[p_render_list];
+	RID &buffer = scene_state.batch_buffer[p_render_list];
+	const uint32_t size = commands.size() * sizeof(SceneState::BatchCommand);
+	if (scene_state.batch_buffer_size[p_render_list] < size) {
+		if (buffer.is_valid()) {
+			RD::get_singleton()->free_rid(buffer);
+		}
+		const uint32_t new_size = Math::nearest_power_of_2_templated(MAX(size, 65536u));
+		buffer = RD::get_singleton()->storage_buffer_create(new_size, Vector<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		RD::get_singleton()->set_resource_name(buffer, "Batch Commands");
+		scene_state.batch_buffer_size[p_render_list] = new_size;
+	}
+	RD::get_singleton()->buffer_update(buffer, 0, size, commands.ptr());
+}
+
+// Brings the table of the materials up to date for the draws that follow. Not inside a draw list.
+void RenderForwardClustered::_flush_material_table() {
+	MaterialTable &table = scene_shader.material_table;
+	if (!table.is_initialized()) {
+		return;
+	}
+	if (table.has_lost_textures()) {
+		// A texture went away after the materials of this frame were updated.
+		table.set_rows_fixed(true);
+		RendererRD::MaterialStorage::get_singleton()->_update_queued_materials();
+		table.set_rows_fixed(false);
+	}
+	if (table.is_dirty()) {
+		table.flush();
+	}
+}
+
 void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
@@ -958,6 +1035,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 	uint32_t repeats = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
+	GeometryInstanceSurfaceDataCache *prev_batched = nullptr;
+	LocalVector<SceneState::BatchCommand> &commands = scene_state.batch_commands[p_render_list];
+	commands.resize(p_offset + element_total);
 	for (uint32_t i = 0; i < element_total; i++) {
 		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
 		GeometryInstanceForwardClustered *inst = surface->owner;
@@ -1010,14 +1090,30 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 #endif
 
 		instance_data.set_compressed_aabb(surface_aabb);
+		instance_data.compressed_aabb_position[3] = float(surface->material->table_row.index); // Exact: rows stay far below 2^24.
 		instance_data.material_feedback_index = material_feedback_index;
 		instance_data.set_uv_scale(uv_scale);
 
 		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
 
-		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
+		// Elements of a batch are separate draws, equal meshes too: each finds its instance by the number of its command.
+		const bool batched = surface->batch_slice && inst->instance_count == 1 && !inst->mesh_instance.is_valid() && !(inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH);
+		const uint32_t element_value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(batched) << 13);
+		if (batched) {
+			SceneState::BatchCommand &command = commands[i + p_offset];
+			command.index_count = surface->batch_slice->index_count;
+			command.instance_count = 1;
+			command.first_index = surface->batch_slice->index;
+			command.vertex_offset = surface->batch_slice->vertex;
+			command.first_instance = i + p_offset;
+			scene_state.batch_dirty[p_render_list] = true;
+		}
 
-		if (prev_surface != nullptr && !cant_repeat && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && repeats < RenderElementInfo::MAX_REPEATS) {
+		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid() || surface->batch_slice;
+
+		if (batched && prev_batched != nullptr && element_value == rl->element_info[p_offset + i - 1].value && _can_batch(prev_batched, surface) && repeats < RenderElementInfo::MAX_REPEATS) {
+			repeats++;
+		} else if (prev_surface != nullptr && !cant_repeat && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && repeats < RenderElementInfo::MAX_REPEATS) {
 			//this element is the same as the previous one, count repeats to draw it using instancing
 			repeats++;
 		} else {
@@ -1034,8 +1130,8 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 		RenderElementInfo &element_info = rl->element_info[p_offset + i];
 
-		// Manually bit shift and OR the "uses_lightmap_specular" value to avoid redundant memory stores generated by the compiler.
-		element_info.value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12);
+		element_info.value = element_value;
+		prev_batched = batched ? surface : nullptr;
 
 		if (cant_repeat) {
 			prev_surface = nullptr;
@@ -1050,9 +1146,16 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		}
 	}
 
+	if (p_update_buffer) {
+		_upload_batch_commands(p_render_list);
+	}
+	RendererRD::MeshStorage::get_singleton()->mesh_pool_flush();
+
 	if (p_update_buffer && element_total > 0u) {
 		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u));
 	}
+
+	_flush_material_table();
 }
 
 _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primitive, uint32_t p_indices) {
@@ -3246,6 +3349,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 
 void RenderForwardClustered::_render_shadow_process() {
 	RenderingDevice *rd = RenderingDevice::get_singleton();
+	_upload_batch_commands(RENDER_LIST_SECONDARY);
 	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
@@ -4618,6 +4722,16 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->sort.uses_projector = ginstance->using_projectors;
 	sdcache->sort.uses_softshadow = ginstance->using_softshadows;
 
+	sdcache->batch_slice = nullptr;
+	const MeshPool::Slice *slice = mesh_storage->mesh_surface_get_slice(sdcache->surface);
+	const bool own_set = !p_material->shader_data->uses_material_table && p_material->uniform_set.is_valid();
+	if (slice && !own_set && sdcache->surface_shadow == sdcache->surface) {
+		sdcache->batch_slice = slice;
+		// Nothing is bound per material: what is worth a neighbourhood is the page. The rest only keeps the order stable.
+		sdcache->sort.material_id_lo = slice->page->id;
+		sdcache->sort.material_id_hi = p_material_id & 0xFF;
+	}
+
 	uint64_t format = RendererRD::MeshStorage::get_singleton()->mesh_surface_get_format(sdcache->surface);
 	if (p_material->shader_data->uses_tangent && !p_material->shader_data->writes_tangent && !(format & RSE::ARRAY_FORMAT_TANGENT)) {
 		String shader_path = p_material->shader_data->path.is_empty() ? "" : "(" + p_material->shader_data->path + ")";
@@ -5690,6 +5804,12 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	for (RID &buffer : scene_state.batch_buffer) {
+		if (buffer.is_valid()) {
+			RD::get_singleton()->free_rid(buffer);
+		}
+	}
+
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;

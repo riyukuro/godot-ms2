@@ -933,8 +933,9 @@ bool RenderForwardClusteredPT::_record_rt_capture(RD::DrawListID p_draw_list, ui
 	rd->draw_list_bind_render_pipeline(p_draw_list, pipeline);
 	rd->draw_list_bind_vertex_array(p_draw_list, vertex_array);
 	rd->draw_list_bind_uniform_set(p_draw_list, surf->owner->transforms_uniform_set.is_valid() ? surf->owner->transforms_uniform_set : scene_shader.default_vec4_xform_uniform_set, TRANSFORMS_UNIFORM_SET);
-	if (surf->material_uniform_set.is_valid() && rd->uniform_set_is_valid(surf->material_uniform_set)) {
-		rd->draw_list_bind_uniform_set(p_draw_list, surf->material_uniform_set, MATERIAL_UNIFORM_SET);
+	const RID material_uniform_set = shader->uses_material_table ? scene_shader.material_table.get_uniform_set() : surf->material_uniform_set;
+	if (material_uniform_set.is_valid() && rd->uniform_set_is_valid(material_uniform_set)) {
+		rd->draw_list_bind_uniform_set(p_draw_list, material_uniform_set, MATERIAL_UNIFORM_SET);
 	}
 	const RID capture_uniform_set = UniformSetCacheRD::get_singleton()->get_cache(shader->get_shader_variant(version, 0, false), RT_CAPTURE_UNIFORM_SET,
 			RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, raytracing->get_capture_params_buffer()),

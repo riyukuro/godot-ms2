@@ -113,6 +113,14 @@ public:
 		void free_parameters_uniform_set(RID p_uniform_set);
 		RID material_feedback_rid;
 
+		// For materials whose parameters lie in a shared table: brings the parameter bytes and the texture list up to date
+		// without buffer or set of their own. True when the row has to be written again.
+		bool update_parameters_table(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_row_size, bool p_use_linear_color);
+		uint8_t *get_parameters_ptrw(bool p_use_linear_color) { return ubo_data[p_use_linear_color].ptrw(); }
+		const Vector<RID> &get_texture_cache() const { return texture_cache; }
+		// A texture of the shared table that this material uses is gone.
+		void texture_lost() { MaterialStorage::_material_uniform_set_erased(&self); }
+
 	private:
 		friend class MaterialStorage;
 
@@ -339,6 +347,8 @@ private:
 
 	static void _material_uniform_set_erased(void *p_material);
 
+	void (*before_material_updates)() = nullptr;
+
 public:
 	static MaterialStorage *get_singleton();
 
@@ -517,6 +527,7 @@ public:
 
 	void _material_queue_update(Material *material, bool p_uniform, bool p_texture);
 	void _update_queued_materials();
+	void set_before_material_updates(void (*p_func)()) { before_material_updates = p_func; }
 
 	virtual RID material_allocate() override;
 	virtual void material_initialize(RID p_material) override;

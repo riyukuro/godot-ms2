@@ -40,6 +40,7 @@
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_raytracing.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
+#include "servers/rendering/renderer_rd/mesh_pool.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -458,6 +459,19 @@ protected:
 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY"), MultiUmaBuffer<1u>("RENDER_LIST_OIT") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
 
+		// One indirect draw command per element of the list; only those of batched elements are used.
+		struct BatchCommand {
+			uint32_t index_count;
+			uint32_t instance_count;
+			uint32_t first_index;
+			int32_t vertex_offset;
+			uint32_t first_instance;
+		};
+		LocalVector<BatchCommand> batch_commands[RENDER_LIST_MAX];
+		RID batch_buffer[RENDER_LIST_MAX];
+		uint32_t batch_buffer_size[RENDER_LIST_MAX] = {};
+		bool batch_dirty[RENDER_LIST_MAX] = {};
+
 		// True when this render can do the WBOIT MRT pass (no MSAA, single view, has buffers).
 		bool oit_pass_available = false;
 
@@ -520,6 +534,8 @@ protected:
 
 				// This value is not part of the sort key as there are no more available bits.
 				uint32_t uses_lightmap_specular : 1;
+				// The element and the repeat - 1 after it are draws of one indirect call.
+				uint32_t batched : 1;
 			};
 			uint32_t value;
 		};
@@ -534,6 +550,9 @@ protected:
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
 
+	void _flush_material_table();
+	static bool _can_batch(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b);
+	void _upload_batch_commands(RenderListType p_render_list);
 	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, bool p_alpha_only = false);
 
@@ -611,6 +630,10 @@ protected:
 
 		// Set on the surface's own material pass. next_pass and overlay passes reuse the surface but are not traced.
 		bool rt_base_pass = false;
+
+		// Set when the surface lies in shared buffers and its material needs no set of its own, so that its draws can be
+		// merged with those of others.
+		const MeshPool::Slice *batch_slice = nullptr;
 		// Material the surface was added with (override, surface or mesh material, or the default).
 		RID rt_material;
 

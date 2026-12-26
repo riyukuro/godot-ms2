@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/forward_clustered/material_table.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_raytracing_capture.h"
 #include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl.gen.h"
@@ -248,6 +249,7 @@ public:
 			}
 		};
 
+		bool _setup_material_table(ShaderCompiler::GeneratedCode &r_gen_code);
 		void _create_pipeline(PipelineKey p_pipeline_key);
 		PipelineHashMapRD<PipelineKey, ShaderData, void (ShaderData::*)(PipelineKey)> pipeline_hash_map;
 
@@ -306,6 +308,10 @@ public:
 		bool uses_fragment_time = false;
 		bool writes_modelview_or_projection = false;
 		bool uses_world_coordinates = false;
+		bool uses_material_table = false; // render_mode material_table, on a device and with textures that can do it.
+		LocalVector<uint32_t> table_texture_offsets; // Per texture uniform, where the row holds its number.
+		LocalVector<uint32_t> table_flags; // Per bit of the words at table_flags_offset, where the row holds the uniform.
+		uint32_t table_flags_offset = 0;
 		RenderingBillboard::Settings billboard;
 		RTVertexCapture::ShaderTraits rt_capture;
 		RSE::RTBlasUpdate rt_blas_update = RSE::RT_BLAS_UPDATE_AUTO;
@@ -467,6 +473,7 @@ public:
 		uint32_t index = 0;
 		RID next_pass;
 		uint8_t priority;
+		MaterialTable::Row table_row;
 		virtual void set_render_priority(int p_priority);
 		virtual void set_next_pass(RID p_pass);
 		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
@@ -498,6 +505,10 @@ public:
 	RID default_material_feedback_buffer;
 
 	RID shadow_sampler;
+
+	MaterialTable material_table;
+	RID table_shader;
+	RID table_material;
 
 	RID default_material_uniform_set;
 	ShaderData *default_material_shader_ptr = nullptr;

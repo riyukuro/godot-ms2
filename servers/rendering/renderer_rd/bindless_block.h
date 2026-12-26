@@ -61,15 +61,24 @@ public:
 
 	void begin_frame();
 
+	// Drops the textures that are gone without a set of its own to tell by (consumers of create_uniform_set only).
+	// r_dead: per table, true for the slots that were freed by this call.
+	void scrub(LocalVector<bool> (&r_dead)[TABLE_MAX]);
+
+	// Whether a texture of the tables is gone: no set can be made then before a scrub.
+	bool has_dead_textures() const;
+
 	void finalize(RID p_shader, uint32_t p_set_index);
 
 	// For consumers whose set layout differs from the finalized one (e.g. other shader stages).
 	// Recreate when get_version() changes. p_2d_only: the set holds only the texture2D table, at binding 0.
-	RID create_uniform_set(RID p_shader, uint32_t p_set_index, bool p_2d_only = false) const;
+	// p_first: uniforms of the consumer; they take the bindings from 0 and the tables move up behind them.
+	RID create_uniform_set(RID p_shader, uint32_t p_set_index, bool p_2d_only = false, const Vector<RD::Uniform> &p_first = Vector<RD::Uniform>()) const;
 	uint64_t get_version() const { return version; }
 
 	RID get_uniform_set() const { return uniform_set; }
 	uint32_t get_texture_count(Table p_table = TABLE_2D) const { return tables[p_table].textures.size(); }
+	RID get_texture(uint32_t p_index, Table p_table) const { return tables[p_table].textures[p_index]; }
 	bool is_initialized() const { return rd != nullptr; }
 	bool is_finalized() const { return uniform_set.is_valid(); }
 
@@ -118,5 +127,5 @@ private:
 	bool needs_refinalize = false;
 	uint64_t version = 0;
 
-	void _append_table(Vector<RD::Uniform> &r_uniforms, Table p_table, uint32_t p_binding) const;
+	void _append_table(Vector<RD::Uniform> &r_uniforms, Table p_table, uint32_t p_binding, bool p_round_up = false) const;
 };

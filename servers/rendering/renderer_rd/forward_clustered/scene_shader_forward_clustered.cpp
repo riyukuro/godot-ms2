@@ -145,6 +145,8 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["wireframe"] = &wireframe;
 	actions.render_mode_flags["particle_trails"] = &uses_particle_trails;
 	actions.render_mode_flags["world_vertex_coords"] = &uses_world_coordinates;
+	bool material_table_wanted = false;
+	actions.render_mode_flags["material_table"] = &material_table_wanted;
 
 	actions.render_mode_values["billboard"] = Pair<int *, int>(&billboard_modei, RenderingBillboard::MODE_ENABLED);
 	actions.render_mode_values["billboard_y"] = Pair<int *, int>(&billboard_modei, RenderingBillboard::MODE_FIXED_Y);
@@ -288,6 +290,9 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	print_line("\n**fragment_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT]);
 #endif
 	pipeline_hash_map.clear_pipelines();
+
+	table_texture_offsets.clear();
+	uses_material_table = material_table_wanted && _setup_material_table(gen_code);
 
 	SceneShaderForwardClustered::singleton->shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
@@ -812,6 +817,108 @@ RendererRD::MaterialStorage::ShaderData *SceneShaderForwardClustered::_create_sh
 	return shader_data;
 }
 
+// Replaces `material.<name>` by the text the map has for the name.
+static String _replace_material_members(const String &p_code, const HashMap<String, String> &p_members) {
+	const String prefix = "material.";
+	String result;
+	int from = 0;
+	int pos = p_code.find(prefix);
+	while (pos >= 0) {
+		const int name_start = pos + prefix.length();
+		int name_end = name_start;
+		while (name_end < p_code.length() && is_ascii_identifier_char(p_code[name_end])) {
+			name_end++;
+		}
+		const HashMap<String, String>::ConstIterator member = p_members.find(p_code.substr(name_start, name_end - name_start));
+		if (member && (pos == 0 || !is_ascii_identifier_char(p_code[pos - 1]))) {
+			result += p_code.substr(from, pos - from) + member->value;
+			from = name_end;
+		}
+		pos = p_code.find(prefix, name_end);
+	}
+	return from == 0 ? p_code : result + p_code.substr(from);
+}
+
+// Rewrites the generated code to read the parameters and textures from the material table. False, with the code
+// untouched, when the shader has to keep a uniform set per material; it draws the same picture then.
+bool SceneShaderForwardClustered::ShaderData::_setup_material_table(ShaderCompiler::GeneratedCode &r_gen_code) {
+	if (!SceneShaderForwardClustered::singleton->material_table.is_initialized()) {
+		return false;
+	}
+	const uint32_t texture_count = r_gen_code.texture_uniforms.size();
+	const uint32_t texture_offset = STEPIFY(uint32_t(r_gen_code.uniform_data_end), 4u);
+	// Switches (uniforms of type bool) go into the bits of a few words, which a stage reads once: a read from the table costs
+	// a fragment much more than one from a uniform buffer.
+	table_flags.clear();
+	HashMap<String, String> flag_members;
+	for (const KeyValue<StringName, ShaderLanguage::ShaderNode::Uniform> &E : uniforms) {
+		const ShaderLanguage::ShaderNode::Uniform &uniform = E.value;
+		if (uniform.type != ShaderLanguage::TYPE_BOOL || uniform.array_size > 0 || uniform.scope != ShaderLanguage::ShaderNode::Uniform::SCOPE_LOCAL || uniform.order < 0) {
+			continue;
+		}
+		const uint32_t flag = table_flags.size();
+		table_flags.push_back(r_gen_code.uniform_offsets[uniform.order]);
+		flag_members.insert("m_" + String(E.key).replace("__", "_dus_"), "((material_flags_" + itos(flag / 32) + " & " + itos(1u << (flag % 32)) + "u) != 0u)");
+	}
+	const uint32_t flag_words = (table_flags.size() + 31) / 32;
+	table_flags_offset = texture_offset + texture_count * 4;
+	const uint32_t stride = STEPIFY(MAX(table_flags_offset + flag_words * 4u, 16u), 16u);
+	if (stride > MaterialTable::MAX_STRIDE) {
+		return false;
+	}
+	for (const ShaderCompiler::GeneratedCode::Texture &texture : r_gen_code.texture_uniforms) {
+		if (texture.name.is_empty()) {
+			continue; // Screen, depth and normal textures come from the render pass set.
+		}
+		if (texture.array_size > 0 || (texture.type != ShaderLanguage::TYPE_SAMPLER2D && texture.type != ShaderLanguage::TYPE_SAMPLER2DARRAY && texture.type != ShaderLanguage::TYPE_SAMPLER3D)) {
+			return false;
+		}
+	}
+
+	String accessors;
+	for (uint32_t i = 0; i < texture_count; i++) {
+		const ShaderCompiler::GeneratedCode::Texture &texture = r_gen_code.texture_uniforms[i];
+		table_texture_offsets.push_back(texture_offset + i * 4);
+		const String member = "table_texture_" + itos(i);
+		r_gen_code.uniforms += "uint " + member + ";\n";
+		if (texture.name.is_empty()) {
+			continue;
+		}
+		const String id = "m_" + String(texture.name);
+		for (int stage = 0; stage < ShaderCompiler::STAGE_MAX; stage++) {
+			String &globals = r_gen_code.stage_globals[stage];
+			const int pos = globals.find(" " + id + ";\n");
+			if (pos < 0) {
+				continue;
+			}
+			const int line_start = globals.rfind("\n", pos) + 1;
+			globals = globals.substr(0, line_start) + globals.substr(globals.find("\n", pos) + 1);
+		}
+		const char *table = texture.type == ShaderLanguage::TYPE_SAMPLER2DARRAY ? "material_textures_2d_array" : (texture.type == ShaderLanguage::TYPE_SAMPLER3D ? "material_textures_3d" : "material_textures_2d");
+		accessors += "#define " + id + " " + table + "[nonuniformEXT(material." + member + ")]\n";
+	}
+	String flags_load;
+	for (uint32_t i = 0; i < flag_words; i++) {
+		const String word = itos(i);
+		r_gen_code.uniforms += "uint table_flags_" + word + ";\n";
+		accessors += "uint material_flags_" + word + ";\n";
+		flags_load += "material_flags_" + word + " = material.table_flags_" + word + "; ";
+	}
+	if (r_gen_code.uniforms.is_empty()) {
+		r_gen_code.uniforms = "vec4 table_padding;\n";
+	}
+	for (KeyValue<String, String> &E : r_gen_code.code) {
+		E.value = _replace_material_members(E.value, flag_members);
+	}
+	for (int stage = 0; stage < ShaderCompiler::STAGE_MAX; stage++) {
+		r_gen_code.stage_globals[stage] = accessors + _replace_material_members(r_gen_code.stage_globals[stage], flag_members);
+	}
+	r_gen_code.defines.push_back("\n#define MATERIAL_TABLE_USED\n#define MATERIAL_TABLE_2D_ARRAYS " + itos(BindlessBlock::MAX_2D_ARRAY_TEXTURES) + "\n#define MATERIAL_TABLE_3D " + itos(BindlessBlock::MAX_3D_TEXTURES) + "\n#define MATERIAL_TABLE_LOAD_FLAGS " + flags_load + "\n");
+
+	r_gen_code.uniform_total_size = stride;
+	return true;
+}
+
 void SceneShaderForwardClustered::MaterialData::set_render_priority(int p_priority) {
 	priority = p_priority - RSE::MATERIAL_RENDER_PRIORITY_MIN; //8 bits
 }
@@ -825,6 +932,47 @@ bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<
 		RID shader_rid = SceneShaderForwardClustered::singleton->shader.version_get_shader(shader_data->version, 0);
 
 		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
+		MaterialTable &table = SceneShaderForwardClustered::singleton->material_table;
+		if (shader_data->uses_material_table) {
+			free_parameters_uniform_set(uniform_set);
+			const bool had_set = uniform_set.is_valid();
+			uniform_set = RID();
+			const bool had_row = table_row.stride != 0;
+			const uint32_t old_index = table_row.index;
+			if (update_parameters_table(p_parameters, p_uniform_dirty || !had_row, p_textures_dirty || !had_row, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, true)) {
+				uint8_t *data = get_parameters_ptrw(true);
+				const Vector<RID> &textures = get_texture_cache();
+				table_row.textures.clear();
+				for (uint32_t i = 0; i < shader_data->table_texture_offsets.size(); i++) {
+					const ShaderCompiler::GeneratedCode::Texture &texture = shader_data->texture_uniforms[i];
+					if (texture.name.is_empty()) {
+						continue;
+					}
+					const BindlessBlock::Table type = texture.type == ShaderLanguage::TYPE_SAMPLER2DARRAY ? BindlessBlock::TABLE_2D_ARRAY : (texture.type == ShaderLanguage::TYPE_SAMPLER3D ? BindlessBlock::TABLE_3D : BindlessBlock::TABLE_2D);
+					const uint32_t slot = table.add_texture(textures[i], type);
+					table_row.textures.push_back(uint32_t(type) << 24 | slot);
+					memcpy(data + shader_data->table_texture_offsets[i], &slot, sizeof(uint32_t));
+				}
+				uint32_t flags = 0;
+				for (uint32_t i = 0; i < shader_data->table_flags.size(); i++) {
+					uint32_t value;
+					memcpy(&value, data + shader_data->table_flags[i], sizeof(uint32_t));
+					flags |= uint32_t(value != 0) << (i % 32);
+					if (i % 32 == 31 || i + 1 == shader_data->table_flags.size()) {
+						memcpy(data + shader_data->table_flags_offset + i / 32 * 4, &flags, sizeof(uint32_t));
+						flags = 0;
+					}
+				}
+				table.write_row(table_row, this, shader_data->ubo_size, data);
+			}
+			// Surfaces read the row when they fill their instance data; they only need to know of a changed set.
+			return had_set || !had_row || old_index != table_row.index;
+		}
+		if (table_row.stride != 0) {
+			table.free_row(table_row);
+			p_uniform_dirty = true;
+			p_textures_dirty = true;
+		}
 		return update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, RenderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
 	} else {
 		return false;
@@ -833,6 +981,7 @@ bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<
 
 SceneShaderForwardClustered::MaterialData::~MaterialData() {
 	free_parameters_uniform_set(uniform_set);
+	SceneShaderForwardClustered::singleton->material_table.free_row(table_row);
 }
 
 RendererRD::MaterialStorage::MaterialData *SceneShaderForwardClustered::_create_material_func(ShaderData *p_shader) {
@@ -871,6 +1020,13 @@ SceneShaderForwardClustered::~SceneShaderForwardClustered() {
 	material_storage->shader_free(overdraw_material_shader);
 	material_storage->shader_free(default_shader);
 	material_storage->shader_free(debug_shadow_splits_material_shader);
+
+	if (table_shader.is_valid()) {
+		material_storage->set_before_material_updates(nullptr);
+		material_storage->material_free(table_material);
+		material_storage->shader_free(table_shader);
+		material_table.clear();
+	}
 
 	material_storage->material_free(overdraw_material);
 	material_storage->material_free(default_material);
@@ -1215,6 +1371,32 @@ void fragment() {
 
 		default_material_shader_ptr = md->shader_data;
 		default_material_uniform_set = md->uniform_set;
+	}
+
+	if (RD::get_singleton()->has_feature(RD::SUPPORTS_DRAW_TABLES)) {
+		material_table.initialize([](void *p_owner) { static_cast<MaterialData *>(p_owner)->texture_lost(); });
+		material_storage->set_before_material_updates([]() { SceneShaderForwardClustered::singleton->material_table.before_updates(); });
+
+		// Its layout is that of every table shader; the set is made with it.
+		table_shader = material_storage->shader_allocate();
+		material_storage->shader_initialize(table_shader);
+		material_storage->shader_set_code(table_shader, R"(
+// Shader of the material table's uniform set (Forward+).
+
+shader_type spatial;
+
+render_mode material_table;
+
+void fragment() {
+	ALBEDO = vec3(0.6);
+}
+)");
+		table_material = material_storage->material_allocate();
+		material_storage->material_initialize(table_material);
+		material_storage->material_set_shader(table_material, table_shader);
+
+		MaterialData *md = static_cast<MaterialData *>(material_storage->material_get_data(table_material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		material_table.set_shader(md->shader_data->get_shader_variant(PIPELINE_VERSION_COLOR_PASS, 0, false), RenderForwardClustered::MATERIAL_UNIFORM_SET);
 	}
 
 	{

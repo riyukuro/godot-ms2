@@ -75,6 +75,30 @@ void BindlessBlock::begin_frame() {
 	version++;
 }
 
+void BindlessBlock::scrub(LocalVector<bool> (&r_dead)[TABLE_MAX]) {
+	for (uint32_t t = 0; t < TABLE_MAX; t++) {
+		TextureTable &table = tables[t];
+		LocalVector<bool> &dead = r_dead[t];
+		dead.resize(table.textures.size());
+		for (uint32_t i = 0; i < table.textures.size(); i++) {
+			dead[i] = table.textures[i] != table.default_texture && !rd->texture_is_valid(table.textures[i]);
+		}
+		table.scrub([this](RID p_texture) { return rd->texture_is_valid(p_texture); });
+	}
+	version++;
+}
+
+bool BindlessBlock::has_dead_textures() const {
+	for (const TextureTable &table : tables) {
+		for (const RID &texture : table.textures) {
+			if (texture != table.default_texture && !rd->texture_is_valid(texture)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 uint32_t BindlessBlock::add_texture(RID p_texture, Table p_table) {
 	ERR_FAIL_COND_V_MSG(!is_initialized(), 0, "BindlessBlock not initialized. Call initialize() first.");
 	ERR_FAIL_INDEX_V(p_table, TABLE_MAX, 0);
@@ -88,6 +112,13 @@ uint32_t BindlessBlock::add_texture(RID p_texture, Table p_table) {
 	HashMap<RID, uint32_t>::Iterator it = table.texture_to_index.find(p_texture);
 	if (it != table.texture_to_index.end()) {
 		return it->value;
+	}
+
+	// One texture that does not fit its binding would make the set of all of them impossible.
+	const RD::TextureFormat format = rd->texture_get_format(p_texture);
+	if (format.texture_type != rd->texture_get_format(table.default_texture).texture_type || !(format.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT)) {
+		ERR_PRINT_ONCE(vformat("BindlessBlock: A texture is not of the type of table %d or cannot be sampled. Using default texture.", p_table));
+		return 0;
 	}
 
 	if (table.textures.size() >= table.max_textures && table.free_indices_count == 0) {
@@ -114,30 +145,35 @@ uint32_t BindlessBlock::add_texture(RID p_texture, Table p_table) {
 	return index;
 }
 
-void BindlessBlock::_append_table(Vector<RD::Uniform> &r_uniforms, Table p_table, uint32_t p_binding) const {
+void BindlessBlock::_append_table(Vector<RD::Uniform> &r_uniforms, Table p_table, uint32_t p_binding, bool p_round_up) const {
 	const TextureTable &table = tables[p_table];
 	RD::Uniform u;
 	u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 	u.binding = p_binding;
 	// Only the texture2D table is variable; the fixed ones fill every slot (no partially bound flag on them).
 	u.variable_count = p_table == TABLE_2D;
-	const uint32_t count = u.variable_count ? table.textures.size() : table.max_textures;
+	uint32_t count = table.max_textures;
+	if (u.variable_count) {
+		// The device keeps a descriptor pool per count, so a table that grows by a texture should mostly keep its count.
+		count = p_round_up ? MIN(MAX(Math::next_power_of_2(table.textures.size()), 256u), table.max_textures) : table.textures.size();
+	}
 	for (uint32_t i = 0; i < count; i++) {
 		u.append_id(i < table.textures.size() ? table.textures[i] : table.default_texture);
 	}
 	r_uniforms.push_back(u);
 }
 
-RID BindlessBlock::create_uniform_set(RID p_shader, uint32_t p_set_index, bool p_2d_only) const {
+RID BindlessBlock::create_uniform_set(RID p_shader, uint32_t p_set_index, bool p_2d_only, const Vector<RD::Uniform> &p_first) const {
 	ERR_FAIL_COND_V_MSG(!is_initialized(), RID(), "BindlessBlock not initialized.");
 
-	Vector<RD::Uniform> uniforms;
+	Vector<RD::Uniform> uniforms = p_first;
+	const uint32_t first = p_first.size();
 	if (p_2d_only) {
-		_append_table(uniforms, TABLE_2D, 0);
+		_append_table(uniforms, TABLE_2D, first);
 	} else {
-		_append_table(uniforms, TABLE_2D_ARRAY, BINDING_2D_ARRAY);
-		_append_table(uniforms, TABLE_3D, BINDING_3D);
-		_append_table(uniforms, TABLE_2D, BINDING_2D);
+		_append_table(uniforms, TABLE_2D_ARRAY, first + BINDING_2D_ARRAY);
+		_append_table(uniforms, TABLE_3D, first + BINDING_3D);
+		_append_table(uniforms, TABLE_2D, first + BINDING_2D, first > 0);
 	}
 
 	return rd->uniform_set_create(uniforms, p_shader, p_set_index);
