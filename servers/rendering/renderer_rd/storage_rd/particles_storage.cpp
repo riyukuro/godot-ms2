@@ -148,19 +148,7 @@ void process() {
 		ParticleProcessMaterialData *md = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(particles_shader.default_material, MaterialStorage::SHADER_TYPE_PARTICLES));
 		particles_shader.default_shader_rd = particles_shader.shader.version_get_shader(md->shader_data->version, 0);
 
-		Vector<RD::Uniform> uniforms;
-
-		{
-			RD::Uniform u;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			u.binding = 2;
-			u.append_id(material_storage->global_shader_uniforms_get_storage_buffer());
-			uniforms.push_back(u);
-		}
-
-		material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
-
-		particles_shader.base_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, particles_shader.default_shader_rd, BASE_UNIFORM_SET);
+		_update_base_uniform_set();
 	}
 
 	{
@@ -187,6 +175,28 @@ void process() {
 			}
 		}
 	}
+}
+
+// Made again when the global shader uniform buffer it holds was replaced.
+void ParticlesStorage::_update_base_uniform_set() {
+	if (RD::get_singleton()->uniform_set_is_valid(particles_shader.base_uniform_set)) {
+		return;
+	}
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+
+	Vector<RD::Uniform> uniforms;
+
+	{
+		RD::Uniform u;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = 2;
+		u.append_id(material_storage->global_shader_uniforms_get_storage_buffer());
+		uniforms.push_back(u);
+	}
+
+	material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
+
+	particles_shader.base_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, particles_shader.default_shader_rd, BASE_UNIFORM_SET);
 }
 
 ParticlesStorage::~ParticlesStorage() {
@@ -1203,6 +1213,8 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	ERR_FAIL_NULL(m);
 
 	p_particles->has_collision_cache = m->shader_data->uses_collision;
+
+	_update_base_uniform_set();
 
 	//todo should maybe compute all particle systems together?
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();

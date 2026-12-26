@@ -272,6 +272,7 @@ private:
 		}
 	};
 
+	void _update_base_uniform_set();
 	void _particles_process(Particles *p_particles, double p_delta);
 	void _particles_allocate_emission_buffer(Particles *particles);
 	void _particles_ensure_unused_emission_buffer(Particles *particles);

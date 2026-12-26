@@ -963,6 +963,13 @@ void SkyRD::_create_scene_uniform_set() {
 	sky_scene_state.uniform_set = RD::get_singleton()->uniform_set_create(uniforms, sky_shader.default_shader_rd, SKY_SET_UNIFORMS);
 }
 
+// The set is freed with the global shader uniform buffer it holds when that grows.
+void SkyRD::_check_scene_uniform_set() {
+	if (!RD::get_singleton()->uniform_set_is_valid(sky_scene_state.uniform_set)) {
+		_create_scene_uniform_set();
+	}
+}
+
 void SkyRD::volumetric_fog_noise_changed() {
 	if (sky_scene_state.uniform_set.is_null()) {
 		return; // Not initialized yet: init() binds the current texture.
@@ -1026,6 +1033,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	ERR_FAIL_NULL(shader_data);
 
 	material_data->set_as_used();
+	_check_scene_uniform_set();
 
 	Sky *sky = get_sky(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_render_data->environment));
 	if (sky) {

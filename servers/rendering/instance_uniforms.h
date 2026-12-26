@@ -63,6 +63,8 @@ private:
 		inline bool is_valid() const { return index != -1; }
 	};
 	int32_t _location = -1;
+	int32_t _elements = 0; // The size of the block at _location, in vec4s.
+	int32_t _declared = 0; // The size the current materials need: their highest index + 1.
 	HashMap<StringName, Item> _parameters;
 
 	void _init_param(Item &r_item, const RendererMaterialStorage::InstanceShaderParam &p_param) const;

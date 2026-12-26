@@ -1762,7 +1762,7 @@ RTVertexCapture::Stamps RenderRaytracing::_capture_inputs(RTPlanScratch &r_scrat
 	if ((p_dependencies & RTVertexCapture::DEP_INSTANCE_UNIFORMS) && inst->shader_uniforms_offset >= 0) {
 		const Span<const float> values = material_storage->global_shader_uniforms_get_values();
 		const uint64_t first = uint64_t(inst->shader_uniforms_offset) * 4;
-		const uint64_t count = ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES * 4;
+		const uint64_t count = uint64_t(material_storage->global_shader_parameters_instance_get_elements(inst->shader_uniforms_offset)) * 4;
 		// A kept stamp of 0 was never hashed (the dependency is new), so it can't be reused.
 		const bool reuse = p_kept.instance_uniforms != 0 && p_kept.instance_uniforms_version == p_view.instance_uniforms_version;
 		if (first + count <= values.size()) {

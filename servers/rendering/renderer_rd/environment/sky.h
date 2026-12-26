@@ -319,6 +319,7 @@ public:
 	int roughness_layers;
 
 	void _create_scene_uniform_set();
+	void _check_scene_uniform_set();
 
 	RendererRD::MaterialStorage::ShaderData *_create_sky_shader_func();
 	static RendererRD::MaterialStorage::ShaderData *_create_sky_shader_funcs();

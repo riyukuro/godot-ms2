@@ -351,6 +351,7 @@ public:
 		~VolumetricFog();
 	};
 
+	void _update_base_uniform_set();
 	void init_fog_shader(uint32_t p_max_directional_lights, int p_roughness_layers, bool p_is_using_radiance_octmap_array);
 	void free_fog_shader();
 

@@ -223,7 +223,10 @@ private:
 
 	struct GlobalShaderUniforms {
 		enum {
-			BUFFER_DIRTY_REGION_SIZE = 1024
+			BUFFER_DIRTY_REGION_SIZE = 1024,
+			BUFFER_START_SIZE = 4 * BUFFER_DIRTY_REGION_SIZE,
+			BUFFER_MAX_ELEMENTS = ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES, // Of one block.
+			BUFFER_MAX_SIZE = 1 << 23, // 128 MiB, the storage buffer range every Vulkan device allows.
 		};
 		struct Variable {
 			HashSet<RID> texture_materials; // materials using this
@@ -259,7 +262,7 @@ private:
 		};
 
 		struct ValueUsage {
-			uint32_t elements = 0;
+			uint32_t elements = 0; // From here to the end of the block in use, 0 when free.
 		};
 
 		List<RID> materials_using_buffer;
@@ -271,7 +274,10 @@ private:
 		bool *buffer_dirty_regions = nullptr;
 		uint32_t buffer_dirty_region_count = 0;
 
-		uint32_t buffer_size;
+		// In elements. The CPU copy doubles when an allocation finds no room; the GPU buffer follows in the next update.
+		uint32_t buffer_size = 0;
+		uint32_t gpu_buffer_size = 0;
+		uint32_t buffer_first_free[BUFFER_MAX_ELEMENTS + 1] = {}; // By a block's size: no block of that size fits at an earlier element.
 
 		bool must_update_texture_materials = false;
 		bool must_update_buffer_materials = false;
@@ -281,6 +287,9 @@ private:
 	} global_shader_uniforms;
 
 	int32_t _global_shader_uniform_allocate(uint32_t p_elements);
+	void _global_shader_uniform_release(int32_t p_index);
+	bool _global_shader_uniform_grow(uint32_t p_min_size);
+	void _update_global_shader_uniform_buffer();
 	void _global_shader_uniform_store_in_buffer(int32_t p_index, RSE::GlobalShaderParameterType p_type, const Variant &p_value);
 	void _global_shader_uniform_mark_buffer_dirty(int32_t p_index, int32_t p_elements);
 
@@ -494,12 +503,16 @@ public:
 	virtual void global_shader_parameters_load_settings(bool p_load_textures = true) override;
 	virtual void global_shader_parameters_clear() override;
 
-	virtual int32_t global_shader_parameters_instance_allocate(RID p_instance) override;
+	virtual int32_t global_shader_parameters_instance_allocate(RID p_instance, int32_t p_elements) override;
 	virtual void global_shader_parameters_instance_free(RID p_instance) override;
 	virtual void global_shader_parameters_instance_update(RID p_instance, int p_index, const Variant &p_value, int p_flags_count = 0) override;
 	// Advances whenever any instance's slice of the global uniform buffer is allocated, freed or written.
 	uint64_t global_shader_parameters_instance_get_version() const { return global_shader_uniforms.instance_version; }
 
+	// The size of the block at an instance's shader_uniforms_offset, in elements.
+	uint32_t global_shader_parameters_instance_get_elements(int32_t p_offset) const { return global_shader_uniforms.buffer_usage[p_offset].elements; }
+
+	// The buffer is replaced when it grows, which frees the uniform sets that hold it: check a kept set with uniform_set_is_valid().
 	RID global_shader_uniforms_get_storage_buffer() const;
 	// Returns the override (or value) RID for a global texture parameter, or RID() if not found.
 	RID global_shader_uniform_get_texture(const StringName &p_name) const;

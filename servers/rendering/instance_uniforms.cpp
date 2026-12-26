@@ -38,12 +38,14 @@ void InstanceUniforms::free(RID p_self) {
 	if (is_allocated()) {
 		RSG::material_storage->global_shader_parameters_instance_free(p_self);
 		_location = -1;
+		_elements = 0;
 	}
 
 	_invalidate_items();
 }
 
 void InstanceUniforms::materials_start() {
+	_declared = 0;
 	_invalidate_items();
 }
 
@@ -55,6 +57,7 @@ void InstanceUniforms::materials_append(RID p_material) {
 
 	for (const RendererMaterialStorage::InstanceShaderParam &srcp : params) {
 		StringName name = srcp.info.name;
+		_declared = MAX(_declared, srcp.index + 1);
 		if (Item *ptr = _parameters.getptr(name); ptr) {
 			if (!ptr->is_valid()) {
 				_init_param(*ptr, srcp);
@@ -76,7 +79,8 @@ void InstanceUniforms::materials_append(RID p_material) {
 bool InstanceUniforms::materials_finish(RID p_self) {
 	ERR_FAIL_COND_V(p_self.is_null(), false);
 
-	if (_parameters.is_empty()) {
+	// Values set for names that no material declares stay in _parameters and take no room.
+	if (_declared == 0) {
 		if (is_allocated()) {
 			free(p_self);
 			return true;
@@ -84,10 +88,15 @@ bool InstanceUniforms::materials_finish(RID p_self) {
 		return false;
 	}
 
-	const bool should_alloc = !is_allocated();
+	// A block that is too small is given back for a larger one, which gets every value below. One that is larger than needed stays.
+	const bool should_alloc = _declared > _elements;
 
 	if (should_alloc) {
-		_location = RSG::material_storage->global_shader_parameters_instance_allocate(p_self);
+		if (is_allocated()) {
+			RSG::material_storage->global_shader_parameters_instance_free(p_self);
+		}
+		_location = RSG::material_storage->global_shader_parameters_instance_allocate(p_self, _declared);
+		_elements = is_allocated() ? _declared : 0;
 	}
 
 	for (KeyValue<StringName, Item> &kv : _parameters) {
