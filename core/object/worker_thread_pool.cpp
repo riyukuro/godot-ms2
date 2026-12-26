@@ -69,12 +69,6 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		set_current_thread_safe_for_nodes(false);
 		MessageQueue::set_thread_singleton_override(nullptr);
 
-		// Since the WorkerThreadPool is started before the script server,
-		// its pre-created threads can't have ScriptServer::thread_enter() called on them early.
-		// Therefore, we do it late at the first opportunity, so in case the task
-		// about to be run uses scripting, guarantees are held.
-		ScriptServer::thread_enter();
-
 		task_mutex.lock();
 		p_task->pool_thread_index = pool_thread_index;
 		prev_task = curr_thread.current_task;
@@ -82,7 +76,17 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		// A pump task that waits stays on this thread while the thread works on others.
 		had_pump_task = curr_thread.has_pump_task;
 		curr_thread.has_pump_task = had_pump_task || p_task->is_pump_task;
+		bool exited_languages = curr_thread.exited_languages;
 		task_mutex.unlock();
+
+		// Since the WorkerThreadPool is started before the script server,
+		// its pre-created threads can't have ScriptServer::thread_enter() called on them early.
+		// Therefore, we do it late at the first opportunity, so in case the task
+		// about to be run uses scripting, guarantees are held.
+		// A thread that has left the languages for good does not come back to them.
+		if (!exited_languages) {
+			ScriptServer::thread_enter();
+		}
 	}
 #endif
 
@@ -238,7 +242,10 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		return;
 	}
 
-	while (runlevel == RUNLEVEL_EXIT_LANGUAGES) {
+	// A task that may run script code must not start once the languages are going. All others can: this
+	// runlevel lasts until the pool itself ends, while the renderer is still taken down and still posts
+	// and awaits tasks, some of them with a mutex held that the awaited ones need.
+	while (runlevel == RUNLEVEL_EXIT_LANGUAGES && p_tasks[0]->callable.is_valid()) {
 		control_cond_var.wait(p_lock);
 	}
 

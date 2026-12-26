@@ -253,4 +253,42 @@ TEST_CASE("[WorkerThreadPool] A pump task that worked on another task takes no s
 	}
 }
 
+// What a renderer does while it is taken down: the languages are gone, the pool is not.
+struct LateTasks {
+	WorkerThreadPool *pool = nullptr;
+	SafeFlag posted, inner_done, outer_done;
+
+	static void inner(void *p_self) {
+		((LateTasks *)p_self)->inner_done.set();
+	}
+	static void outer(void *p_self) {
+		LateTasks *self = (LateTasks *)p_self;
+		self->pool->add_native_task(&LateTasks::inner, self, false, "Late, from a task");
+		self->outer_done.set();
+	}
+	static void post(void *p_self) {
+		LateTasks *self = (LateTasks *)p_self;
+		self->pool->add_native_task(&LateTasks::outer, self, true, "Late");
+		self->posted.set();
+	}
+};
+
+TEST_CASE("[WorkerThreadPool] Native tasks still run after the languages are gone") {
+	LateTasks late;
+	late.pool = memnew(WorkerThreadPool(false));
+	late.pool->init(3, 0.4);
+	late.pool->exit_languages_threads();
+
+	// Posted from a thread of its own, so that a post that never returns fails the test and does not hang it.
+	Thread poster;
+	poster.start(&LateTasks::post, &late);
+	CHECK_MESSAGE(PumpWaits::until(late.posted, 3000), "A native task can be posted.");
+	CHECK_MESSAGE(PumpWaits::until(late.outer_done, 3000), "It runs, and can post another one.");
+	CHECK_MESSAGE(PumpWaits::until(late.inner_done, 3000), "That one runs too.");
+
+	late.pool->finish();
+	poster.wait_to_finish();
+	memdelete(late.pool);
+}
+
 } // namespace TestWorkerThreadPool
