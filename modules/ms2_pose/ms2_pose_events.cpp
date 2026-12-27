@@ -135,6 +135,7 @@ void MS2EventTrack::pass(const MS2EventKeys *p_keys, const Pass &p_pass) {
 }
 
 void MS2EventTrack::animation_stepped(const Step &p_step) {
+	const MS2EventKeys *was = known[0].keys.ptr();
 	const bool other = known[0].animation != p_step.animation->get_instance_id();
 	const MS2EventKeys *keys = keys_of(p_step.animation, true);
 	if (p_step.started) {
@@ -142,7 +143,8 @@ void MS2EventTrack::animation_stepped(const Step &p_step) {
 		mark = p_step.start;
 		return;
 	}
-	if (other) { // it played before the track knew the player
+	// A copy of the clip put in its place while it plays has the same keys: the pass goes on.
+	if (other && (!keys || keys != was)) { // it played before the track knew the player
 		first = false;
 		mark = p_step.from;
 	}
