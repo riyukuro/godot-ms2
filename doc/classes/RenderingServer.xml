@@ -4628,6 +4628,15 @@
 				Practically speaking, this means that the end result of the Viewport will not be clamped to the [code]0-1[/code] range and can be used in 3D rendering without color encoding adjustments. This allows 2D rendering to take advantage of effects requiring high dynamic range (e.g. 2D glow) as well as substantially improves the appearance of effects requiring highly detailed gradients. This setting has the same effect as [member Viewport.use_hdr_2d].
 			</description>
 		</method>
+		<method name="viewport_set_use_display_colors">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<description>
+				If [code]true[/code], the 3D shaders of the viewport are taken to write the values the screen shows (sRGB encoded) instead of linear light. The scene is then drawn into a color buffer with 8 bits per channel from the start, so every write and every blend is limited to the range 0 to 1, and it reaches the viewport's texture without a conversion. Compositor effects find an [constant RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM] color texture and must leave display values in it as well.
+				The viewport keeps its usual color buffer, and the usual conversion, while it uses HDR 2D, more than one view, TAA, FXAA, a temporal upscaler, or a 3D scale other than 1.0 without FSR 1.0. An effect can tell the two by the format of the color texture. Not meant for path tracing, subsurface scattering and the depth of field of [CameraAttributes]. Only Forward+ supports this. Defaults to [code]false[/code].
+			</description>
+		</method>
 		<method name="viewport_set_use_occlusion_culling">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />

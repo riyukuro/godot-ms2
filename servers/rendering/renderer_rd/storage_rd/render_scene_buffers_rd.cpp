@@ -96,7 +96,14 @@ void RenderSceneBuffersRD::update_sizes(NamedTexture &p_named_texture) {
 }
 
 void RenderSceneBuffersRD::free_named_texture(NamedTexture &p_named_texture) {
-	if (p_named_texture.texture.is_valid()) {
+	if (p_named_texture.is_borrowed) {
+		// The owner may have freed the texture by now, and with it its slices.
+		for (const KeyValue<NTSliceKey, RID> &E : p_named_texture.slices) {
+			if (E.value != p_named_texture.texture && RD::get_singleton()->texture_is_valid(E.value)) {
+				RD::get_singleton()->free_rid(E.value);
+			}
+		}
+	} else if (p_named_texture.texture.is_valid()) {
 		RD::get_singleton()->free_rid(p_named_texture.texture);
 	}
 	p_named_texture.texture = RID();
@@ -172,6 +179,22 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	use_taa = p_config->get_use_taa();
 	use_debanding = p_config->get_use_debanding();
 
+	// Display colors in an 8-bit color buffer. Not where linear values are needed: a target for linear light, the temporal
+	// effects, and the filters that would then mix gamma values instead (FXAA, a scaled picture without an upscaler).
+	display_colors = use_display_colors && !force_hdr && can_be_storage && view_count == 1 && !use_taa &&
+			screen_space_aa != RSE::VIEWPORT_SCREEN_SPACE_AA_FXAA &&
+			(internal_size == target_size || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) &&
+			scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_FSR2 && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL &&
+			scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL;
+
+	// Such a picture needs no pass of its own to reach the target, so it is drawn there from the start. Not when a filter
+	// still has to run between the two, and not into a target with an alpha channel of its own or one that is resolved later.
+	target_color = display_colors && internal_size == target_size && screen_space_aa == RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED &&
+			internal_size == texture_storage->render_target_get_size(render_target) &&
+			!texture_storage->render_target_get_transparent(render_target) &&
+			texture_storage->render_target_get_msaa(render_target) == RSE::VIEWPORT_MSAA_DISABLED &&
+			!texture_storage->render_target_get_override_color(render_target).is_valid();
+
 	ERR_FAIL_COND_MSG(view_count == 0, "Must have at least 1 view");
 
 	vrs_mode = texture_storage->render_target_get_vrs_mode(render_target);
@@ -183,7 +206,16 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 
 	// Create our color buffer.
 	const bool resolve_target = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), get_color_usage_bits(resolve_target, false, can_be_storage));
+	if (target_color) {
+		NamedTexture &named_texture = named_textures[NTKey(RB_SCOPE_BUFFERS, RB_TEX_COLOR)];
+		named_texture.texture = texture_storage->render_target_get_rd_texture(render_target);
+		named_texture.format = RD::get_singleton()->texture_get_format(named_texture.texture);
+		named_texture.is_unique = true;
+		named_texture.is_borrowed = true;
+		update_sizes(named_texture);
+	} else {
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), display_colors ? get_display_color_usage_bits() : get_color_usage_bits(resolve_target, false, can_be_storage));
+	}
 
 	// TODO: Detect when it is safe to use RD::TEXTURE_USAGE_TRANSIENT_BIT for RB_TEX_DEPTH, RB_TEX_COLOR_MSAA and/or RB_TEX_DEPTH_MSAA.
 	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
@@ -541,8 +573,8 @@ void RenderSceneBuffersRD::allocate_blur_textures() {
 		usage_bits += RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 	}
 
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, blur_size, view_count, mipmaps_required);
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(blur_size.x >> 1, blur_size.y >> 1), view_count, mipmaps_required - 1);
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, get_effect_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, blur_size, view_count, mipmaps_required);
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_effect_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(blur_size.x >> 1, blur_size.y >> 1), view_count, mipmaps_required - 1);
 
 	// TODO redo this:
 	if (!can_be_storage) {
@@ -800,6 +832,10 @@ RID RenderSceneBuffersRD::get_velocity_depth_buffer() {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RID velocity_depth = texture_storage->render_target_get_override_velocity_depth(render_target);
 	return velocity_depth;
+}
+
+uint32_t RenderSceneBuffersRD::get_display_color_usage_bits() {
+	return RendererRD::TextureStorage::get_singleton()->render_target_get_color_usage_bits(false);
 }
 
 uint32_t RenderSceneBuffersRD::get_color_usage_bits(bool p_resolve, bool p_msaa, bool p_storage) {

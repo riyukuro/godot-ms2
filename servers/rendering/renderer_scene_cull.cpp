@@ -213,6 +213,13 @@ void RendererSceneCull::camera_draws_unsaturated_alpha(RID p_camera) {
 	}
 }
 
+void RendererSceneCull::camera_draws_colors(RID p_camera, bool p_display_colors) {
+	const Camera *camera = camera_owner.get_or_null(p_camera);
+	if (camera) {
+		scene_render->add_color_layers(camera->visible_layers, p_display_colors);
+	}
+}
+
 void RendererSceneCull::camera_set_environment(RID p_camera, RID p_env) {
 	Camera *camera = camera_owner.get_or_null(p_camera);
 	ERR_FAIL_NULL(camera);

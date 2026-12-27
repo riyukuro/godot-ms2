@@ -785,6 +785,13 @@ protected:
 	uint32_t unsaturated_alpha_layers_compiled = 0;
 	uint32_t unsaturated_alpha_layers_required = 0;
 
+	// Once a viewport asks for display colors: the layers seen by viewports with them (an 8-bit color buffer) and by the
+	// others. A surface gets the opaque pipelines of the formats it is drawn in.
+	uint32_t display_color_layers_compiled = 0;
+	uint32_t display_color_layers_required = 0;
+	uint32_t linear_color_layers_compiled = 0;
+	uint32_t linear_color_layers_required = 0;
+
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
 	void _update_global_pipeline_data_requirements_from_project();
@@ -997,6 +1004,7 @@ public:
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
 	virtual void add_unsaturated_alpha_layers(uint32_t p_layers) override { unsaturated_alpha_layers_required |= p_layers; }
+	virtual void add_color_layers(uint32_t p_layers, bool p_display_colors) override { (p_display_colors ? display_color_layers_required : linear_color_layers_required) |= p_layers; }
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
 
 	/* SHADER LIBRARY */

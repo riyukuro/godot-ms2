@@ -99,6 +99,9 @@ private:
 	bool use_taa = false;
 	bool use_debanding = false;
 	bool saturate_each_blend = true;
+	bool use_display_colors = false; // As asked for.
+	bool display_colors = false; // As configured.
+	bool target_color = false; // The color buffer is the render target's own texture.
 	RD::TextureSamples texture_samples = RD::TEXTURE_SAMPLES_1;
 
 	// Named Textures
@@ -165,6 +168,7 @@ private:
 		// Cache the data used to create our texture
 		RD::TextureFormat format;
 		bool is_unique; // If marked as unique, we return it into our pool
+		bool is_borrowed = false; // The texture belongs to the render target: it is not freed here, only the slices are.
 
 		// Our texture objects, slices are lazy (i.e. only created when requested).
 		RID texture;
@@ -198,7 +202,9 @@ public:
 	uint32_t get_max_cluster_elements() { return max_cluster_elements; }
 	void set_preferred_data_format(const RD::DataFormat p_preferred_data_format) { preferred_data_format = p_preferred_data_format; }
 	RD::DataFormat get_preferred_data_format() const { return preferred_data_format; }
-	RD::DataFormat get_base_data_format() const { return force_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : preferred_data_format; }
+	RD::DataFormat get_base_data_format() const { return display_colors ? RD::DATA_FORMAT_R8G8B8A8_UNORM : get_effect_data_format(); }
+	// The format for the buffers effects write from compute shaders, which declare a 16-bit float image.
+	RD::DataFormat get_effect_data_format() const { return force_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : preferred_data_format; }
 	float get_luminance_multiplier() const;
 	void set_vrs(RendererRD::VRS *p_vrs) { vrs = p_vrs; }
 	RSE::ViewportVRSMode get_vrs_mode() { return vrs_mode; }
@@ -211,6 +217,13 @@ public:
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) override;
 	virtual void set_use_debanding(bool p_use_debanding) override;
 	virtual void set_saturate_each_blend(bool p_enable) override { saturate_each_blend = p_enable; }
+	virtual void set_use_display_colors(bool p_enable) override { use_display_colors = p_enable; }
+	virtual bool has_display_colors() const override { return display_colors; }
+	bool is_display_colors_requested() const { return use_display_colors; }
+	// The scene is drawn into the render target itself: what is in the color buffer is on the target already.
+	bool has_target_color() const { return target_color; }
+	// How every color buffer in display colors is created, so that the pipelines fit whether or not it is the target's.
+	static uint32_t get_display_color_usage_bits();
 
 #ifdef METAL_ENABLED
 	void ensure_mfx(RendererRD::MFXSpatialEffect *p_effect);

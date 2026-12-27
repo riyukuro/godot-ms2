@@ -116,4 +116,9 @@ public:
 	virtual void set_use_debanding(bool p_use_debanding) = 0;
 	// rendering/transparency/saturate_each_blend for this viewport (only Forward+ reads it).
 	virtual void set_saturate_each_blend(bool p_enable) {}
+
+	// RenderingServer.viewport_set_use_display_colors, set before configure(). The buffers may have to go without: the second
+	// tells what they were configured with (only Forward+ has them).
+	virtual void set_use_display_colors(bool p_enable) {}
+	virtual bool has_display_colors() const { return false; }
 };

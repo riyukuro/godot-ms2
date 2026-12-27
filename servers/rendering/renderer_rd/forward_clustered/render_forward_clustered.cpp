@@ -1782,7 +1782,7 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 
 	RENDER_TIMESTAMP("Process SSR");
 
-	ss_effects->ssr_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.ssr, p_render_buffers->get_base_data_format());
+	ss_effects->ssr_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.ssr, p_render_buffers->get_effect_data_format());
 
 	Projection reprojections[RendererSceneRender::MAX_RENDER_VIEWS];
 
@@ -2438,6 +2438,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		using_sss = false;
 	}
 
+	if (using_sss && rb->has_display_colors()) {
+		WARN_PRINT_ONCE("Sub-surface scattering is not supported in viewports with display colors. Disabling SSS in this viewport.");
+		using_sss = false;
+	}
+
 	if ((using_sss || ce_needs_separate_specular) && !using_separate_specular) {
 		using_separate_specular = true;
 		color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
@@ -2518,9 +2523,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				draw_sky = !p_render_data->transparent_bg;
 			} break;
 			case RSE::ENV_BG_CANVAS: {
-				if (!is_reflection_probe) {
+				// When the scene is drawn into the target itself, the canvas is in place already.
+				if (!is_reflection_probe && (!rb->has_target_color() || rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED)) {
 					RID texture = RendererRD::TextureStorage::get_singleton()->render_target_get_rd_texture(rb->get_render_target());
-					bool convert_to_linear = !RendererRD::TextureStorage::get_singleton()->render_target_is_using_hdr(rb->get_render_target());
+					// A viewport asked for display colors has a canvas in the colors of its scene, whichever buffer it gets.
+					bool convert_to_linear = !RendererRD::TextureStorage::get_singleton()->render_target_is_using_hdr(rb->get_render_target()) && !rb->is_display_colors_requested();
 					copy_effects->copy_to_fb_rect(texture, color_only_framebuffer, Rect2i(), false, false, false, false, RID(), false, false, convert_to_linear);
 				}
 				load_color = true;
@@ -4990,7 +4997,8 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 
 	// Color attachment.
 	attachment.format = p_color_format;
-	attachment.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
+	const bool display_colors = !multisampling && p_color_format == RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	attachment.usage_flags = display_colors ? RenderSceneBuffersRD::get_display_color_usage_bits() : RenderSceneBuffersRD::get_color_usage_bits(false, multisampling, p_can_be_storage);
 	attachments.push_back(attachment);
 
 	if (p_specular) {
@@ -5178,13 +5186,16 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				// View count is assumed to be 2 as the configuration is dependent on the viewport. It's likely a safe assumption for stereo rendering.
 				uint32_t view_count = multiview ? 2 : 1;
 				const bool alpha_in_8_bit = alpha && !multiview && saturate_each_blend;
-				if (!alpha_in_8_bit || (p_surface.layers & unsaturated_alpha_layers_required) != 0) {
+				const bool display_colors = !multiview && (p_surface.layers & display_color_layers_required) != 0;
+				// Opaque surfaces no viewport is known to draw yet get the pipelines of the usual format.
+				const bool linear_colors = !display_colors || (p_surface.layers & linear_color_layers_required) != 0;
+				if (alpha_in_8_bit ? (p_surface.layers & unsaturated_alpha_layers_required) != 0 : linear_colors) {
 					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 				}
 
-				if (alpha_in_8_bit) {
-					// The transparent list in the 8-bit target.
+				if (alpha_in_8_bit || display_colors) {
+					// The transparent list in the 8-bit target, and everything in a color buffer with display colors.
 					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(RD::DATA_FORMAT_R8G8B8A8_UNORM, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, view_count);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 				}
@@ -5317,7 +5328,8 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 }
 
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
-	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key || unsaturated_alpha_layers_required != unsaturated_alpha_layers_compiled) {
+	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key || unsaturated_alpha_layers_required != unsaturated_alpha_layers_compiled ||
+			display_color_layers_required != display_color_layers_compiled || linear_color_layers_required != linear_color_layers_compiled) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
 			_mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required);
@@ -5330,6 +5342,8 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 
 		global_pipeline_data_compiled.key = global_pipeline_data_required.key;
 		unsaturated_alpha_layers_compiled = unsaturated_alpha_layers_required;
+		display_color_layers_compiled = display_color_layers_required;
+		linear_color_layers_compiled = linear_color_layers_required;
 	} else {
 		// Compile pipelines only for the dirty list.
 		if (!geometry_surface_compilation_dirty_list.first()) {
@@ -5413,11 +5427,12 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(con
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_layer_mask(uint32_t p_layer_mask) {
 	RenderForwardClustered *renderer = RenderForwardClustered::get_singleton();
 	const uint32_t alpha_layers = renderer->saturate_each_blend ? renderer->unsaturated_alpha_layers_required : 0;
-	const bool compile = (p_layer_mask & alpha_layers) != 0 && (layer_mask & alpha_layers) == 0;
+	const auto newly_on = [&](uint32_t p_layers) { return (p_layer_mask & p_layers) != 0 && (layer_mask & p_layers) == 0; };
+	const bool compile = newly_on(alpha_layers) || newly_on(renderer->display_color_layers_required) || newly_on(renderer->linear_color_layers_required);
 	RenderGeometryInstanceBase::set_layer_mask(p_layer_mask);
 
 	if (compile) {
-		// Now seen by a viewport that draws transparent surfaces into its own format: they had no pipelines for it so far.
+		// Now seen by a viewport that draws into another format than the ones so far: there are no pipelines for it yet.
 		for (GeometryInstanceSurfaceDataCache *surf = surface_caches; surf; surf = surf->next) {
 			if (surf->compilation_all_element.in_list() && !surf->compilation_dirty_element.in_list()) {
 				renderer->geometry_surface_compilation_dirty_list.add(&surf->compilation_dirty_element);

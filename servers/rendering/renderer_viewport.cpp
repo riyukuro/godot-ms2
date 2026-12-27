@@ -408,6 +408,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		//wants to draw 3D but there is no render buffer, create
 		p_viewport->render_buffers = RSG::scene->render_buffers_create();
 		p_viewport->render_buffers->set_saturate_each_blend(p_viewport->saturate_each_blend);
+		p_viewport->render_buffers->set_use_display_colors(p_viewport->use_display_colors);
 
 		_configure_3d_render_buffers(p_viewport);
 	}
@@ -839,6 +840,12 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		if (!vp->saturate_each_blend && vp->camera.is_valid()) {
 			// Also while it is not drawn: the pipelines for its transparent surfaces are compiled with the others, not at its first frame.
 			RSG::scene->camera_draws_unsaturated_alpha(vp->camera);
+		}
+
+		if (display_colors_used && vp->camera.is_valid()) {
+			// As above, for the pipelines of the opaque surfaces: they differ by the format of the color buffer.
+			const bool display_colors = vp->render_buffers.is_valid() ? vp->render_buffers->has_display_colors() : vp->use_display_colors;
+			RSG::scene->camera_draws_colors(vp->camera, display_colors);
 		}
 
 		if (vp->update_mode == RSE::VIEWPORT_UPDATE_DISABLED) {
@@ -1399,6 +1406,10 @@ void RendererViewport::viewport_set_transparent_background(RID p_viewport, bool 
 
 	RSG::texture_storage->render_target_set_transparent(viewport->render_target, p_enabled);
 	viewport->transparent_bg = p_enabled;
+
+	if (viewport->render_buffers.is_valid() && viewport->render_buffers->has_display_colors()) {
+		_configure_3d_render_buffers(viewport); // The scene may be drawn into the target's texture, which is a new one now.
+	}
 }
 
 void RendererViewport::viewport_set_global_canvas_transform(RID p_viewport, const Transform2D &p_transform) {
@@ -1443,6 +1454,10 @@ void RendererViewport::viewport_set_msaa_2d(RID p_viewport, RSE::ViewportMSAA p_
 	}
 	viewport->msaa_2d = p_msaa;
 	RSG::texture_storage->render_target_set_msaa(viewport->render_target, p_msaa);
+
+	if (viewport->render_buffers.is_valid() && viewport->render_buffers->has_display_colors()) {
+		_configure_3d_render_buffers(viewport); // As for a transparent background.
+	}
 }
 
 void RendererViewport::viewport_set_msaa_3d(RID p_viewport, RSE::ViewportMSAA p_msaa) {
@@ -1545,6 +1560,22 @@ void RendererViewport::viewport_set_saturate_each_blend(RID p_viewport, bool p_e
 	viewport->saturate_each_blend = p_enable;
 	if (viewport->render_buffers.is_valid()) {
 		viewport->render_buffers->set_saturate_each_blend(p_enable);
+	}
+}
+
+void RendererViewport::viewport_set_use_display_colors(RID p_viewport, bool p_enable) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->use_display_colors == p_enable) {
+		return;
+	}
+
+	viewport->use_display_colors = p_enable;
+	display_colors_used |= p_enable;
+	if (viewport->render_buffers.is_valid()) {
+		viewport->render_buffers->set_use_display_colors(p_enable);
+		_configure_3d_render_buffers(viewport);
 	}
 }
 
