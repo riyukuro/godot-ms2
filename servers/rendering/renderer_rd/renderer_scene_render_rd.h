@@ -145,6 +145,8 @@ private:
 	bool lightmap_filter_bicubic = false;
 	int directional_penumbra_shadow_samples = 0;
 	int directional_soft_shadow_samples = 0;
+	static constexpr int DIRECTIONAL_SHADOW_BOX_FILTER = 63; // The sample count that stands for the box filter in the shaders (scene_forward_lights_inc.glsl).
+	bool directional_shadow_box_filter = false; // rendering/lights_and_shadows/directional_shadow/box_filter, read when the quality is set.
 	int penumbra_shadow_samples = 0;
 	int soft_shadow_samples = 0;
 	RSE::DecalFilter decals_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
@@ -316,7 +318,8 @@ public:
 		return lightmap_filter_bicubic;
 	}
 	_FORCE_INLINE_ int directional_soft_shadow_samples_get() const {
-		return directional_soft_shadow_samples;
+		// The hard quality (0 samples) stays hard.
+		return directional_shadow_box_filter && directional_soft_shadow_samples > 0 ? DIRECTIONAL_SHADOW_BOX_FILTER : directional_soft_shadow_samples;
 	}
 	_FORCE_INLINE_ int penumbra_shadow_samples_get() const {
 		return penumbra_shadow_samples;

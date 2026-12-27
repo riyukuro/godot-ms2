@@ -1303,6 +1303,8 @@ void RendererSceneRenderRD::positional_soft_shadow_filter_set_quality(RSE::Shado
 void RendererSceneRenderRD::directional_soft_shadow_filter_set_quality(RSE::ShadowQuality p_quality) {
 	ERR_FAIL_INDEX_MSG(p_quality, RSE::SHADOW_QUALITY_MAX, "Shadow quality too high, please see RenderingServer's ShadowQuality enum");
 
+	directional_shadow_box_filter = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/box_filter");
+
 	if (directional_shadow_quality != p_quality) {
 		directional_shadow_quality = p_quality;
 

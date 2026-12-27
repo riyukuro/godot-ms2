@@ -309,9 +309,38 @@ float quick_hash(vec2 pos) {
 	return fract(magic.z * fract(dot(pos, magic.xy)));
 }
 
+// RendererSceneRenderRD::DIRECTIONAL_SHADOW_BOX_FILTER: this sample count stands for the box filter.
+#define DIRECTIONAL_SHADOW_BOX_FILTER 63
+
+// The share of a square around the point that is lit: each shadow texel counts by its overlap with the square, so the edge
+// is an even ramp without noise. Four gathers read the 4x4 texels a square of up to 3 texels can touch.
+half sample_directional_box_shadow(texture2D shadow, vec2 shadow_pixel_size, vec2 pos, float depth) {
+	vec2 texel = scene_data_block.data.directional_shadow_pixel_size;
+	float half_width = clamp(shadow_pixel_size.x / texel.x, 0.5, 1.5);
+
+	// Texel "base" holds the point or is the one before it; the columns and rows read are base - 1 to base + 2.
+	vec2 p = pos / texel - 0.5;
+	vec2 base = floor(p);
+	vec2 f = p - base;
+	vec4 wx = clamp(half_width + 0.5 - abs(vec4(-1.0, 0.0, 1.0, 2.0) - f.x), 0.0, 1.0);
+	vec4 wy = clamp(half_width + 0.5 - abs(vec4(-1.0, 0.0, 1.0, 2.0) - f.y), 0.0, 1.0);
+
+	// A gather at a texel corner returns the four texels around it: (0, 1), (1, 1), (1, 0), (0, 0).
+	float lit = dot(textureGather(sampler2DShadow(shadow, shadow_sampler), base * texel, depth), wx.xyyx * wy.yyxx);
+	lit += dot(textureGather(sampler2DShadow(shadow, shadow_sampler), (base + vec2(2.0, 0.0)) * texel, depth), wx.zwwz * wy.yyxx);
+	lit += dot(textureGather(sampler2DShadow(shadow, shadow_sampler), (base + vec2(0.0, 2.0)) * texel, depth), wx.xyyx * wy.wwzz);
+	lit += dot(textureGather(sampler2DShadow(shadow, shadow_sampler), (base + vec2(2.0, 2.0)) * texel, depth), wx.zwwz * wy.wwzz);
+
+	return half(lit / (4.0 * half_width * half_width));
+}
+
 half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, float taa_frame_count) {
 	vec2 pos = coord.xy;
 	float depth = coord.z;
+
+	if (sc_directional_soft_shadow_samples() == DIRECTIONAL_SHADOW_BOX_FILTER) {
+		return sample_directional_box_shadow(shadow, shadow_pixel_size, pos, depth);
+	}
 
 	//if only one sample is taken, take it from the center
 	if (sc_directional_soft_shadow_samples() == 0) {

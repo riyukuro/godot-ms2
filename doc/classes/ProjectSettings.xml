@@ -3200,6 +3200,11 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/box_filter" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the constant blur of [DirectionalLight3D] shadows is a box instead of a disk of random samples: every texel of the shadow map counts by its overlap with a square around the point. The edge is an even ramp without noise, and four texture reads replace the samples of [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality]. Half the width of the square is the radius the disk would have, at least half a texel and at most 1.5 texels. The [b]Hard[/b] quality and lights with an angular size keep their own filter.
+			[b]Note:[/b] Read when the quality is set, on startup or with [method RenderingServer.directional_soft_shadow_filter_set_quality].
+			[b]Note:[/b] Only supported in the Forward+ and Mobile renderers, not Compatibility.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>
