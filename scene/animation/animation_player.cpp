@@ -293,7 +293,7 @@ void AnimationPlayer::_blend_playback_data(double p_delta, bool p_started) {
 
 	if (step_listener) {
 		for (const Blend &b : c.blend) {
-			if (b.data.animation_name != c.current.animation_name) {
+			if (!b.superseded && b.data.animation_name != c.current.animation_name) {
 				const double fade = Math::abs(speed_scale * p_delta) / b.blend_time;
 				const bool last = fade > 0.0 && Animation::is_less_or_equal_approx(b.blend_left - fade, 0); // It is erased below.
 				const double seen = last ? p_delta * b.blend_left / fade : p_delta;
@@ -524,6 +524,17 @@ void AnimationPlayer::play_section(const StringName &p_name, double p_start_time
 			blend_time = default_blend_time;
 		}
 		if (Animation::is_greater_approx(blend_time, 0)) {
+			const AnimationData *before = step_listener && c.started && c.current.animation_name != name ? animation_set.getptr(c.current.animation_name) : nullptr;
+			if (before) { // It fades out before its first step, but it began.
+				AnimationStepListener::Step step;
+				step.animation = *before->animation;
+				step.from = step.to = c.current.pos;
+				step.start = c.current.get_start_time();
+				step.end = c.current.get_end_time();
+				step.speed = speed_scale * c.current.speed_scale;
+				step.started = true;
+				step_listener->animation_stepped(step);
+			}
 			Blend b;
 			b.data = c.current;
 			b.blend_left = get_current_blend_amount();
@@ -536,6 +547,10 @@ void AnimationPlayer::play_section(const StringName &p_name, double p_start_time
 
 	if (get_current_animation() != p_name) {
 		_clear_playing_caches();
+	}
+
+	for (Blend &b : c.blend) {
+		b.superseded |= b.data.animation_name == name;
 	}
 
 	c.current.is_enabled = true;

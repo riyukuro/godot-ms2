@@ -127,21 +127,31 @@ private:
 	Group *group = nullptr;
 	ObjectID player;
 	Known known[2]; // the clip that plays, and the last other one
-	double mark = 0.0;
-	bool first = false;
+	// Up to where the keys of a clip were told; `first`: the key at `at` itself is still to come.
+	struct Mark {
+		ObjectID animation;
+		double at = 0.0;
+		bool first = false;
+	};
+	Mark mark; // of the clip that plays
+	LocalVector<Mark> replaced; // of those another was played over since the last step, for their fades
+	LocalVector<Ref<MS2EventKeys>> told; // the lists of the events that wait: their tags stay good
 	Clock clock, fading;
 	double fading_end = 0.0;
 	double fading_left = 0.0; // of the fade, while paused
 	bool paused = false;
 
-	const MS2EventKeys *keys_of(const Animation *p_animation, bool p_current);
+	void begin(ObjectID p_animation, double p_at);
+	MS2EventKeys *keys_of(const Animation *p_animation, bool p_current);
 	// One step of a clip, from and to in [start, end], passing the end `ends` times. `reach`: where it came to, neither wrapped nor held.
 	struct Pass {
 		double from, to, start, end, reach, speed, time;
 		int64_t ends;
 		bool first, current;
 	};
-	void pass(const MS2EventKeys *p_keys, const Pass &p_pass);
+	void pass(MS2EventKeys *p_keys, const Pass &p_pass);
+	void pass_keys(const MS2EventKeys *p_keys, const Pass &p_pass);
+	static void taken_back(Pass &r_pass, double p_from, const Animation *p_animation);
 	void step_clock(Clock &r_clock, double p_now, double p_until, bool p_current);
 	void step_fading(double p_now);
 	void set_paused(double p_now, bool p_paused);

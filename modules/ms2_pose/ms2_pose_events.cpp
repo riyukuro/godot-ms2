@@ -77,7 +77,7 @@ static int32_t released(int64_t *r_tags, int32_t p_room) {
 	return count;
 }
 
-const MS2EventKeys *MS2EventTrack::keys_of(const Animation *p_animation, bool p_current) {
+MS2EventKeys *MS2EventTrack::keys_of(const Animation *p_animation, bool p_current) {
 	const ObjectID id = p_animation->get_instance_id();
 	if (known[0].animation == id) {
 		return known[0].keys.ptr();
@@ -101,7 +101,18 @@ const MS2EventKeys *MS2EventTrack::keys_of(const Animation *p_animation, bool p_
 	return k.keys.ptr();
 }
 
-void MS2EventTrack::pass(const MS2EventKeys *p_keys, const Pass &p_pass) {
+void MS2EventTrack::pass(MS2EventKeys *p_keys, const Pass &p_pass) {
+	if (shared.count == 0 && !told.is_empty()) { // all taken
+		told.clear();
+	}
+	const int32_t waiting = shared.count;
+	pass_keys(p_keys, p_pass);
+	if (shared.count > waiting && (told.is_empty() || told[told.size() - 1].ptr() != p_keys)) {
+		told.push_back(Ref<MS2EventKeys>(p_keys));
+	}
+}
+
+void MS2EventTrack::pass_keys(const MS2EventKeys *p_keys, const Pass &p_pass) {
 	const double round = p_pass.end - p_pass.start;
 	const auto tell = [&](double p_from, bool p_with_from, double p_to, int64_t p_round) {
 		for (uint32_t i = 0; i < p_keys->times.size(); i++) {
@@ -134,26 +145,46 @@ void MS2EventTrack::pass(const MS2EventKeys *p_keys, const Pass &p_pass) {
 	tell(p_pass.start, true, p_pass.to, p_pass.ends);
 }
 
+void MS2EventTrack::begin(ObjectID p_animation, double p_at) {
+	if (mark.animation.is_valid() && mark.animation != p_animation) {
+		replaced.push_back(mark);
+	}
+	for (uint32_t i = 0; i < replaced.size(); i++) {
+		if (replaced[i].animation == p_animation) {
+			replaced.remove_at_unordered(i);
+			break;
+		}
+	}
+	mark.animation = p_animation;
+	mark.at = p_at;
+	mark.first = true;
+}
+
 void MS2EventTrack::animation_stepped(const Step &p_step) {
 	const MS2EventKeys *was = known[0].keys.ptr();
-	const bool other = known[0].animation != p_step.animation->get_instance_id();
-	const MS2EventKeys *keys = keys_of(p_step.animation, true);
+	const ObjectID was_id = known[0].animation, id = p_step.animation->get_instance_id();
+	MS2EventKeys *keys = keys_of(p_step.animation, true);
+	if (mark.animation != id && keys && keys == was && mark.animation == was_id && !p_step.started) {
+		mark.animation = id; // a copy of the clip put in its place while it plays: the pass goes on
+	}
 	if (p_step.started) {
-		first = true;
-		mark = p_step.start;
+		if (mark.animation == id && !mark.first && p_step.from == mark.at && mark.at > p_step.start) { // paused there, and played on
+			return;
+		}
+		begin(id, p_step.start);
 		return;
 	}
-	// A copy of the clip put in its place while it plays has the same keys: the pass goes on.
-	if (other && (!keys || keys != was)) { // it played before the track knew the player
-		first = false;
-		mark = p_step.from;
+	if (mark.animation != id) { // it played before the track knew the player
+		mark.animation = id;
+		mark.at = p_step.from;
+		mark.first = false;
 	}
 	if (p_step.seeked && p_step.delta == 0.0) {
 		return;
 	}
 	if (keys && p_step.delta >= 0.0) {
 		Pass p;
-		p.from = mark;
+		p.from = mark.at;
 		p.to = p_step.to;
 		p.start = p_step.start;
 		p.end = p_step.end;
@@ -161,31 +192,58 @@ void MS2EventTrack::animation_stepped(const Step &p_step) {
 		p.speed = p_step.speed;
 		p.time = p_step.time;
 		p.ends = 0;
-		p.first = first;
+		p.first = mark.first;
 		p.current = true;
 		if (p_step.animation->get_loop_mode() == Animation::LOOP_LINEAR && p.end > p.start) {
-			const double round = p.end - p.start;
-			p.ends = int64_t(Math::round((p_step.from + p_step.delta - p_step.to) / round));
-			if (p_step.from < mark) { // taken back: the round it was in ends
-				p.ends++;
-				p.reach += round;
-			}
-		} else if (p_step.from < mark) {
-			p.from = p_step.from;
+			p.ends = int64_t(Math::round((p_step.from + p_step.delta - p_step.to) / (p.end - p.start)));
 		}
+		taken_back(p, p_step.from, p_step.animation);
 		pass(keys, p);
 	}
-	first = false;
-	mark = p_step.to;
+	mark.first = false;
+	mark.at = p_step.to;
+	replaced.clear(); // their fades came before
+}
+
+// A clip taken back behind its mark by a seek: a loop ends the round it was in, another goes on from there.
+void MS2EventTrack::taken_back(Pass &r_pass, double p_from, const Animation *p_animation) {
+	if (p_from >= r_pass.from) {
+		return;
+	}
+	if (p_animation->get_loop_mode() == Animation::LOOP_LINEAR && r_pass.end > r_pass.start) {
+		r_pass.ends++;
+		r_pass.reach += r_pass.end - r_pass.start;
+	} else {
+		r_pass.from = p_from;
+	}
 }
 
 void MS2EventTrack::animation_faded(const Animation *p_animation, double p_from, double p_start, double p_end, double p_speed, double p_time, double p_seen) {
-	const MS2EventKeys *keys = p_speed * p_seen > 0.0 ? keys_of(p_animation, false) : nullptr;
+	if (p_seen <= 0.0) {
+		return;
+	}
+	// What was not told yet when another clip was played over this one comes with its first step as a fading one.
+	const ObjectID id = p_animation->get_instance_id();
+	Mark from;
+	from.at = p_from;
+	if (mark.animation == id) {
+		from = mark;
+		mark = Mark();
+	} else {
+		for (uint32_t i = 0; i < replaced.size(); i++) {
+			if (replaced[i].animation == id) {
+				from = replaced[i];
+				replaced.remove_at_unordered(i);
+				break;
+			}
+		}
+	}
+	MS2EventKeys *keys = p_speed > 0.0 || (p_speed == 0.0 && (from.first || from.at != p_from)) ? keys_of(p_animation, false) : nullptr;
 	if (!keys) {
 		return;
 	}
 	Pass p;
-	p.from = p_from;
+	p.from = from.at;
 	p.to = p_from + p_speed * p_seen;
 	p.start = p_start;
 	p.end = p_end;
@@ -193,7 +251,7 @@ void MS2EventTrack::animation_faded(const Animation *p_animation, double p_from,
 	p.speed = p_speed;
 	p.time = p_time;
 	p.ends = 0;
-	p.first = false;
+	p.first = from.first;
 	p.current = false;
 	if (p_animation->get_loop_mode() == Animation::LOOP_LINEAR && p_end > p_start) {
 		p.ends = int64_t(Math::floor((p.to - p_start) / (p_end - p_start)));
@@ -201,6 +259,7 @@ void MS2EventTrack::animation_faded(const Animation *p_animation, double p_from,
 	} else {
 		p.to = MIN(p.to, p_end);
 	}
+	taken_back(p, p_from, p_animation);
 	pass(keys, p);
 }
 
@@ -255,7 +314,7 @@ void MS2EventTrack::step_clock(Clock &r_clock, double p_now, double p_until, boo
 	if (until < r_clock.due || until <= r_clock.since) {
 		return;
 	}
-	const MS2EventKeys *keys = r_clock.keys.ptr();
+	MS2EventKeys *keys = r_clock.keys.ptr();
 	Pass p;
 	p.start = 0.0;
 	p.end = keys->duration;
@@ -322,7 +381,8 @@ void MS2EventTrack::set_player(ObjectID p_player) {
 	}
 	player = p_player;
 	known[0] = known[1] = Known();
-	first = false;
+	mark = Mark();
+	replaced.clear();
 }
 
 MS2EventTrack::~MS2EventTrack() {
@@ -361,8 +421,9 @@ int32_t MS2EventTrack::track_player(Shared *p_track, uint64_t p_player) {
 }
 
 void MS2EventTrack::track_restart(Shared *p_track) {
-	p_track->track->first = true;
-	p_track->track->mark = 0.0;
+	const AnimationPlayer *p = ObjectDB::get_instance<AnimationPlayer>(p_track->track->player);
+	const Ref<Animation> animation = p ? p->get_animation_or_null(p->get_assigned_animation()) : Ref<Animation>();
+	p_track->track->begin(animation.is_valid() ? animation->get_instance_id() : ObjectID(), 0.0);
 }
 
 int32_t MS2EventTrack::track_state(Shared *p_track, PlayerState *r_state) {

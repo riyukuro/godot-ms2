@@ -110,6 +110,7 @@ private:
 		PlaybackData data;
 		double blend_time = 0.0;
 		double blend_left = 0.0;
+		bool superseded = false; // The same animation was played again since: the step listener hears no more of this one.
 	};
 
 	struct Playback {
