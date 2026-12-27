@@ -2226,6 +2226,20 @@
 				Sets the shadow mode for this directional light. Equivalent to [member DirectionalLight3D.directional_shadow_mode].
 			</description>
 		</method>
+		<method name="light_directional_set_shadow_fixed_box">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="center" type="Vector3" />
+			<param index="3" name="half_size" type="float" />
+			<param index="4" name="fade" type="float" />
+			<description>
+				If [param enabled], the shadow map of this directional light covers a fixed square of [param half_size] units to each side of [param center] (in global space, seen along the light), instead of being fitted around the whole view up to the maximum shadow distance. The square moves by whole texels, so that shadow edges do not swim while the light keeps its direction. Surfaces outside of the square are lit; the shadow fades out over the last [param fade] units inside of its border.
+				The shadow stays fitted to the view unless the light uses the orthogonal shadow mode, has no angular size, is the only directional light with shadows, and the box filter is used ([member ProjectSettings.rendering/lights_and_shadows/directional_shadow/box_filter]).
+				[b]Note:[/b] Volumetric fog and transmittance read the edge of the map outside of the square.
+				[b]Note:[/b] Only supported in the Forward+ and Mobile renderers, not Compatibility.
+			</description>
+		</method>
 		<method name="light_directional_set_sky_mode">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />

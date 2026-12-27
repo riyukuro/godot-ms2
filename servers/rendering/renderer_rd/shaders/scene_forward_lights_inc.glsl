@@ -314,7 +314,7 @@ float quick_hash(vec2 pos) {
 
 // The share of a square around the point that is lit: each shadow texel counts by its overlap with the square, so the edge
 // is an even ramp without noise. Four gathers read the 4x4 texels a square of up to 3 texels can touch.
-half sample_directional_box_shadow(texture2D shadow, vec2 shadow_pixel_size, vec2 pos, float depth) {
+half sample_directional_box_shadow(texture2D shadow, vec2 shadow_pixel_size, vec2 pos, float depth, float box_fade) {
 	vec2 texel = scene_data_block.data.directional_shadow_pixel_size;
 	float half_width = clamp(shadow_pixel_size.x / texel.x, 0.5, 1.5);
 
@@ -331,15 +331,22 @@ half sample_directional_box_shadow(texture2D shadow, vec2 shadow_pixel_size, vec
 	lit += dot(textureGather(sampler2DShadow(shadow, shadow_sampler), (base + vec2(0.0, 2.0)) * texel, depth), wx.xyyx * wy.wwzz);
 	lit += dot(textureGather(sampler2DShadow(shadow, shadow_sampler), (base + vec2(2.0, 2.0)) * texel, depth), wx.zwwz * wy.wwzz);
 
-	return half(lit / (4.0 * half_width * half_width));
+	lit /= 4.0 * half_width * half_width;
+
+	if (box_fade > 0.0) {
+		// A fixed shadow box: outside of it there is nothing to compare with, so the surface is lit, with a ramp along the inner border.
+		vec2 border = 0.5 - abs(pos - 0.5);
+		lit = mix(1.0, lit, smoothstep(0.0, 1.0, min(border.x, border.y) * box_fade));
+	}
+	return half(lit);
 }
 
-half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, float taa_frame_count) {
+half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, float taa_frame_count, float box_fade) {
 	vec2 pos = coord.xy;
 	float depth = coord.z;
 
 	if (sc_directional_soft_shadow_samples() == DIRECTIONAL_SHADOW_BOX_FILTER) {
-		return sample_directional_box_shadow(shadow, shadow_pixel_size, pos, depth);
+		return sample_directional_box_shadow(shadow, shadow_pixel_size, pos, depth, box_fade);
 	}
 
 	//if only one sample is taken, take it from the center

@@ -446,6 +446,31 @@ void LightStorage::light_directional_set_sky_mode(RID p_light, RSE::LightDirecti
 	light->directional_sky_mode = p_mode;
 }
 
+void LightStorage::light_directional_set_shadow_fixed_box(RID p_light, bool p_enabled, const Vector3 &p_center, real_t p_half_size, real_t p_fade) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+	ERR_FAIL_COND(p_enabled && (!p_center.is_finite() || !Math::is_finite(p_half_size) || p_half_size <= 0.0 || !Math::is_finite(p_fade)));
+
+	light->directional_shadow_box = p_enabled ? p_half_size : 0.0;
+	light->directional_shadow_box_center = p_center;
+	light->directional_shadow_box_fade = p_fade;
+}
+
+real_t LightStorage::light_directional_get_shadow_fixed_box(RID p_light, Vector3 &r_center) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, 0.0);
+
+	// Only the box filter lights what is outside of the map, the filter of a light with an angular size does not, and the
+	// border in the shader is that of the whole atlas. Otherwise the shadow stays fitted to the camera.
+	if (light->directional_shadow_mode != RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL || light->param[RSE::LIGHT_PARAM_SIZE] > 0.0 ||
+			directional_shadow.light_count != 1 || !RendererSceneRenderRD::get_singleton()->directional_shadow_box_filter_enabled()) {
+		return 0.0;
+	}
+
+	r_center = light->directional_shadow_box_center;
+	return light->directional_shadow_box;
+}
+
 RSE::LightDirectionalSkyMode LightStorage::light_directional_get_sky_mode(RID p_light) const {
 	const Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL_V(light, RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_AND_SKY);
@@ -847,6 +872,10 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 					int limit = smode == RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL ? 0 : (smode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 1 : 3);
 					light_data.blend_splits = (smode != RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL) && light->directional_blend_splits;
+
+					Vector3 box_center;
+					const real_t box_half = light_directional_get_shadow_fixed_box(light_instance->light, box_center);
+					light_data.shadow_box_fade = box_half > 0.0 ? 2.0 * box_half / MAX(light->directional_shadow_box_fade, box_half / directional_shadow.size) : 0.0;
 					for (int j = 0; j < 4; j++) {
 						Rect2 atlas_rect = light_instance->shadow_transform[j].atlas_rect;
 						Projection correction;

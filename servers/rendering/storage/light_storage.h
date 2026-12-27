@@ -81,6 +81,9 @@ public:
 	virtual bool light_directional_get_blend_splits(RID p_light) const = 0;
 	virtual void light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) = 0;
 	virtual RSE::LightDirectionalSkyMode light_directional_get_sky_mode(RID p_light) const = 0;
+	virtual void light_directional_set_shadow_fixed_box(RID p_light, bool p_enabled, const Vector3 &p_center, real_t p_half_size, real_t p_fade) = 0;
+	// The half size of the light's fixed shadow box and its center, or 0 without one or where it cannot be used.
+	virtual real_t light_directional_get_shadow_fixed_box(RID p_light, Vector3 &r_center) const = 0;
 
 	virtual RSE::LightDirectionalShadowMode light_directional_get_shadow_mode(RID p_light) = 0;
 	virtual RSE::LightOmniShadowMode light_omni_get_shadow_mode(RID p_light) = 0;

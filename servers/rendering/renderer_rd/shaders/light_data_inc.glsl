@@ -73,7 +73,7 @@ struct DirectionalLightData {
 	float fade_from;
 	float fade_to;
 	uint sscs_index;
-	uint pad;
+	float shadow_box_fade; // fixed shadow box: map widths to the full shadow, inverted; 0 without one
 	uint bake_mode;
 	float volumetric_fog_energy;
 	vec4 shadow_bias;

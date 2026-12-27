@@ -95,6 +95,8 @@ public:
 	virtual bool light_directional_get_blend_splits(RID p_light) const override { return false; }
 	virtual void light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) override {}
 	virtual RSE::LightDirectionalSkyMode light_directional_get_sky_mode(RID p_light) const override { return RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_AND_SKY; }
+	virtual void light_directional_set_shadow_fixed_box(RID p_light, bool p_enabled, const Vector3 &p_center, real_t p_half_size, real_t p_fade) override {}
+	virtual real_t light_directional_get_shadow_fixed_box(RID p_light, Vector3 &r_center) const override { return 0.0; }
 
 	virtual RSE::LightDirectionalShadowMode light_directional_get_shadow_mode(RID p_light) override { return RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL; }
 	virtual RSE::LightOmniShadowMode light_omni_get_shadow_mode(RID p_light) override { return RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID; }

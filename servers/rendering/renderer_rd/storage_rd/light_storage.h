@@ -79,6 +79,9 @@ private:
 		RSE::LightDirectionalShadowMode directional_shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
 		bool directional_blend_splits = false;
 		RSE::LightDirectionalSkyMode directional_sky_mode = RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_AND_SKY;
+		real_t directional_shadow_box = 0.0; // Half size of the fixed shadow box, 0: fitted to the camera.
+		Vector3 directional_shadow_box_center;
+		real_t directional_shadow_box_fade = 0.0; // Width of the ramp along the inner border.
 		Vector2 area_size = Vector2(1, 1);
 		bool area_normalize_energy = true;
 		RID area_texture;
@@ -213,7 +216,7 @@ private:
 		float fade_from;
 		float fade_to;
 		uint32_t sscs_index;
-		uint32_t pad;
+		float shadow_box_fade; // 1 / the ramp at the border of a fixed shadow box, in map widths; 0 without one.
 		uint32_t bake_mode;
 		float volumetric_fog_energy;
 		float shadow_bias[4];
@@ -530,6 +533,8 @@ public:
 	virtual bool light_directional_get_blend_splits(RID p_light) const override;
 	virtual void light_directional_set_sky_mode(RID p_light, RSE::LightDirectionalSkyMode p_mode) override;
 	virtual RSE::LightDirectionalSkyMode light_directional_get_sky_mode(RID p_light) const override;
+	virtual void light_directional_set_shadow_fixed_box(RID p_light, bool p_enabled, const Vector3 &p_center, real_t p_half_size, real_t p_fade) override;
+	virtual real_t light_directional_get_shadow_fixed_box(RID p_light, Vector3 &r_center) const override;
 
 	virtual RSE::LightDirectionalShadowMode light_directional_get_shadow_mode(RID p_light) override;
 	virtual RSE::LightOmniShadowMode light_omni_get_shadow_mode(RID p_light) override;

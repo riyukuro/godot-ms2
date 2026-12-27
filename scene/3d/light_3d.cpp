@@ -511,7 +511,7 @@ Light3D::Light3D(RSE::LightType p_type) {
 		};
 	}
 
-	RS::get_singleton()->instance_set_base(get_instance(), light);
+	set_base(light); // so that get_base() gives the light to the RenderingServer.light_* methods
 
 	set_color(Color(1, 1, 1, 1));
 	set_shadow(false);

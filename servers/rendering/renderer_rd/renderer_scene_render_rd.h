@@ -319,7 +319,10 @@ public:
 	}
 	_FORCE_INLINE_ int directional_soft_shadow_samples_get() const {
 		// The hard quality (0 samples) stays hard.
-		return directional_shadow_box_filter && directional_soft_shadow_samples > 0 ? DIRECTIONAL_SHADOW_BOX_FILTER : directional_soft_shadow_samples;
+		return directional_shadow_box_filter_enabled() ? DIRECTIONAL_SHADOW_BOX_FILTER : directional_soft_shadow_samples;
+	}
+	_FORCE_INLINE_ bool directional_shadow_box_filter_enabled() const {
+		return directional_shadow_box_filter && directional_soft_shadow_samples > 0;
 	}
 	_FORCE_INLINE_ int penumbra_shadow_samples_get() const {
 		return penumbra_shadow_samples;

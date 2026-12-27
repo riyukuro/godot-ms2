@@ -2438,6 +2438,9 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 	bool overlap = RSG::light_storage->light_directional_get_blend_splits(p_instance->base);
 
+	Vector3 box_center;
+	const real_t box_half = RSG::light_storage->light_directional_get_shadow_fixed_box(p_instance->base, box_center);
+
 	cull.shadow_count = p_shadow_index + 1;
 	cull.shadows[p_shadow_index].cascade_count = splits;
 	cull.shadows[p_shadow_index].light_instance = light->instance;
@@ -2570,6 +2573,28 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			y_min_cam = Math::snapped(y_vec.dot(center) - radius - soft_shadow_expand, unit);
 		}
 
+		real_t shadow_texel_size = radius * 2.0 / texture_size;
+
+		// A fixed box in place of the fit: the map covers the same square of the world whatever the camera's lens does, and
+		// moves by whole texels while the light keeps its direction. The depth range stays the camera's, so casters toward
+		// the light and the depth bias are what they are with the fit; the normal bias follows the texel. Receivers outside
+		// are lit (sample_directional_box_shadow).
+		if (box_half > 0.0) {
+			const real_t texel = box_half * 2.0 / texture_size;
+			const real_t box_x = Math::snapped(x_vec.dot(box_center), texel);
+			const real_t box_y = Math::snapped(y_vec.dot(box_center), texel);
+			x_min_cam = box_x - box_half;
+			x_max_cam = box_x + box_half;
+			y_min_cam = box_y - box_half;
+			y_max_cam = box_y + box_half;
+			// What the camera sees and the map covers, for the culling of the casters.
+			x_min = MAX(x_min, x_min_cam);
+			x_max = MIN(x_max, x_max_cam);
+			y_min = MAX(y_min, y_min_cam);
+			y_max = MIN(y_max, y_max_cam);
+			shadow_texel_size = texel;
+		}
+
 		//now that we know all ranges, we can proceed to make the light frustum planes, for culling octree
 
 		Vector<Plane> light_frustum_planes;
@@ -2607,7 +2632,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].transform = ortho_transform;
 			cull.shadows[p_shadow_index].cascades[i].zfar = z_max - z_min_cam;
 			cull.shadows[p_shadow_index].cascades[i].split = distances[i + 1];
-			cull.shadows[p_shadow_index].cascades[i].shadow_texel_size = radius * 2.0 / texture_size;
+			cull.shadows[p_shadow_index].cascades[i].shadow_texel_size = shadow_texel_size;
 			cull.shadows[p_shadow_index].cascades[i].bias_scale = (z_max - z_min_cam);
 			cull.shadows[p_shadow_index].cascades[i].range_begin = z_max - z_vec.dot(p_cam_transform.origin);
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
