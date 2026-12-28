@@ -720,6 +720,20 @@ void GDMono::initialize() {
 	}
 #endif
 
+#ifdef LINUXBSD_ENABLED
+	// The Satori collector asks for huge pages over its whole heap (MADV_HUGEPAGE). Where the kernel has none free, it then
+	// compacts memory inside the page fault of the thread that touches a fresh part of the heap first: 10 to 400 ms in one
+	// frame. Without the request the kernel still gives huge pages it has at hand, if it is set to. The collector only reads
+	// these from the environment; the card setting keeps what it does with huge pages (off, it would decommit cards too).
+	// Other collectors do not know the names. Values set outside win.
+	if (!OS::get_singleton()->has_environment("DOTNET_gcTHP")) {
+		OS::get_singleton()->set_environment("DOTNET_gcTHP", "0");
+		if (!OS::get_singleton()->has_environment("DOTNET_gcDecommitCards")) {
+			OS::get_singleton()->set_environment("DOTNET_gcDecommitCards", "0");
+		}
+	}
+#endif
+
 	if (load_hostfxr(hostfxr_dll_handle)) {
 		godot_plugins_initialize = initialize_hostfxr_and_godot_plugins(runtime_initialized);
 		ERR_FAIL_NULL(godot_plugins_initialize);
