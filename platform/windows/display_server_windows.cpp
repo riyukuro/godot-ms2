@@ -54,6 +54,7 @@
 #include "scene/resources/texture.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/rendering/dummy/rasterizer_dummy.h"
+#include "servers/rendering/rendering_server.h"
 
 #if defined(RD_ENABLED)
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
@@ -2086,7 +2087,9 @@ void DisplayServerWindows::delete_sub_window(DisplayServerEnums::WindowID p_wind
 
 #ifdef RD_ENABLED
 	if (rendering_device) {
+		exclusive_output_hosting = exclusive_output_used; // This is the window's thread, so its messages are answered.
 		rendering_device->screen_free(p_window);
+		exclusive_output_hosting = false;
 	}
 
 	if (rendering_context) {
@@ -4661,6 +4664,8 @@ void DisplayServerWindows::process_events() {
 		Input::get_singleton()->flush_buffered_events();
 	}
 
+	_host_exclusive_output_changes();
+
 	// Poll HDR output state for windows that have requested it.
 	// Needed to detect changes in luminance values due to a lack of Windows events for such changes.
 	// System-reported max luminance changes when the user adjust the screen brightness of a laptop
@@ -5211,6 +5216,139 @@ bool DisplayServerWindows::window_is_hdr_output_supported(DisplayServerEnums::Wi
 	// The window supports HDR if the screen it is on supports HDR.
 	DisplayServerWindows::ScreenHdrData data = _get_screen_hdr_data(p_window, false);
 	return data.hdr_supported;
+}
+
+bool DisplayServerWindows::window_is_exclusive_output_supported(DisplayServerEnums::WindowID p_window) const {
+	_THREAD_SAFE_METHOD_
+#if defined(RD_ENABLED)
+	return rendering_context && rendering_context->window_is_exclusive_output_supported(p_window);
+#else
+	return false;
+#endif
+}
+
+void DisplayServerWindows::window_request_exclusive_output(const bool p_enable, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+
+	ERR_FAIL_COND(!windows.has(p_window));
+	exclusive_output_used = exclusive_output_used || p_enable;
+	windows[p_window].exclusive_output_requested = p_enable;
+	windows[p_window].exclusive_output_monitor = MonitorFromWindow(windows[p_window].hWnd, MONITOR_DEFAULTTONEAREST);
+#if defined(RD_ENABLED)
+	if (rendering_context) {
+		rendering_context->window_set_exclusive_output_wanted(p_window, p_enable && windows[p_window].window_focused);
+	}
+#endif
+}
+
+// On the render thread, or on this one when it draws.
+void DisplayServerWindows::_change_exclusive_output(DisplayServerEnums::WindowID p_window, uint64_t p_done_event) {
+#if defined(RD_ENABLED)
+	rendering_device->screen_change_exclusive_output(p_window);
+#endif
+	SetEvent((HANDLE)(uintptr_t)p_done_event);
+}
+
+void DisplayServerWindows::_host_exclusive_output_changes() {
+#if defined(RD_ENABLED)
+	if (!exclusive_output_used || exclusive_output_hosting || drop_events || !rendering_context || !rendering_device || !RenderingServer::get_singleton()) {
+		return;
+	}
+
+	LocalVector<DisplayServerEnums::WindowID> due;
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		if (rendering_context->window_is_exclusive_output_change_due(E.key)) {
+			due.push_back(E.key);
+		}
+	}
+	if (due.is_empty()) {
+		return;
+	}
+	HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	ERR_FAIL_NULL(done);
+
+	exclusive_output_hosting = true;
+	for (const DisplayServerEnums::WindowID window_id : due) {
+		rendering_context->window_set_exclusive_output_hosted(window_id, true);
+		RenderingServer::get_singleton()->call_on_render_thread(callable_mp(this, &DisplayServerWindows::_change_exclusive_output).bind(window_id, (uint64_t)(uintptr_t)done));
+		// The limit is only for a message that came between the look and the wait.
+		while (MsgWaitForMultipleObjects(1, &done, FALSE, 50, QS_SENDMESSAGE) != WAIT_OBJECT_0) {
+			MSG msg = {};
+			PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); // Answers what was sent, and takes nothing off the queue.
+		}
+		rendering_context->window_set_exclusive_output_hosted(window_id, false);
+	}
+	exclusive_output_hosting = false;
+	CloseHandle(done);
+
+	due.clear();
+	for (KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+		if (E.value.pos_changed_later) {
+			due.push_back(E.key);
+		}
+	}
+	for (const DisplayServerEnums::WindowID window_id : due) {
+		if (!windows.has(window_id)) {
+			continue; // Closed by what the game did at the one before.
+		}
+		WindowData &wd = windows[window_id];
+		RECT rect = {};
+		GetWindowRect(wd.hWnd, &rect);
+		WINDOWPOS pos = {};
+		pos.hwnd = wd.hWnd;
+		pos.x = rect.left;
+		pos.y = rect.top;
+		pos.cx = rect.right - rect.left;
+		pos.cy = rect.bottom - rect.top;
+		pos.flags = wd.pos_changed_flags;
+		wd.pos_changed_later = false;
+		WndProc(wd.hWnd, WM_WINDOWPOSCHANGED, 0, (LPARAM)&pos);
+	}
+#endif
+}
+
+// While an exclusive output change is hosted: whether the message is told to the game after it.
+bool DisplayServerWindows::_keep_for_after_hosting(DisplayServerEnums::WindowID p_window, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	WindowData &wd = windows[p_window];
+	switch (uMsg) {
+		case WM_ACTIVATE: {
+			// The last state counts, by the same timer as at the window's start.
+			wd.activate_state = GET_WM_ACTIVATE_STATE(wParam, lParam);
+			wd.activate_timer_id = SetTimer(wd.hWnd, DisplayServerWindows::TIMER_ID_WINDOW_ACTIVATION, USER_TIMER_MINIMUM, (TIMERPROC) nullptr);
+			return true;
+		}
+		case WM_WINDOWPOSCHANGED: {
+			const UINT flags = ((const WINDOWPOS *)lParam)->flags;
+			const UINT unchanged = SWP_NOSIZE | SWP_NOMOVE;
+			// One message for all of them: moved or sized when one of them did.
+			wd.pos_changed_flags = wd.pos_changed_later ? ((wd.pos_changed_flags & flags & unchanged) | ((wd.pos_changed_flags | flags) & ~unchanged)) : flags;
+			wd.pos_changed_later = true;
+			return true;
+		}
+		case WM_SETTINGCHANGE:
+		case WM_SYSCOLORCHANGE: {
+			PostMessageW(wd.hWnd, WM_SYSCOLORCHANGE, 0, 0); // The other one points to a text that is gone by then.
+			return true;
+		}
+		case WM_ACTIVATEAPP:
+		case WM_DISPLAYCHANGE:
+		case WM_CLOSE: {
+			PostMessageW(wd.hWnd, uMsg, wParam, lParam);
+			return true;
+		}
+		default: {
+			return false;
+		}
+	}
+}
+
+bool DisplayServerWindows::window_is_exclusive_output_active(DisplayServerEnums::WindowID p_window) const {
+	_THREAD_SAFE_METHOD_
+#if defined(RD_ENABLED)
+	return rendering_context && rendering_context->window_is_exclusive_output_active(p_window);
+#else
+	return false;
+#endif
 }
 
 void DisplayServerWindows::window_request_hdr_output(const bool p_enable, DisplayServerEnums::WindowID p_window) {
@@ -5819,6 +5957,10 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 	if (!window_created) {
 		// don't let code below operate on incompletely initialized window objects or missing window_id
 		return _handle_early_window_message(hWnd, uMsg, wParam, lParam);
+	}
+
+	if (exclusive_output_hosting && _keep_for_after_hosting(window_id, uMsg, wParam, lParam)) {
+		return 0;
 	}
 
 	// Process window messages.
@@ -6834,6 +6976,18 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 
 			WINDOWPOS *window_pos_params = (WINDOWPOS *)lParam;
 
+#if defined(RD_ENABLED)
+			// On another monitor now, by the player or because its own is gone. That one is asked for once; not at every message,
+			// as the mode itself can bring one.
+			if (window.exclusive_output_requested && rendering_context) {
+				HMONITOR monitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+				if (monitor != window.exclusive_output_monitor) {
+					window.exclusive_output_monitor = monitor;
+					rendering_context->window_set_exclusive_output_wanted(window_id, window.window_focused);
+				}
+			}
+#endif
+
 			bool rect_changed = false;
 			if (!(window_pos_params->flags & SWP_NOSIZE) || window_pos_params->flags & SWP_FRAMECHANGED) {
 				int screen_id = window_get_current_screen(window_id);
@@ -7177,6 +7331,13 @@ void DisplayServerWindows::_process_activate_event(DisplayServerEnums::WindowID 
 
 		_send_window_event(wd, DisplayServerEnums::WINDOW_EVENT_FOCUS_OUT);
 	}
+
+#if defined(RD_ENABLED)
+	// The monitor is the game's only while it has the focus, and is asked for again when that comes back.
+	if (rendering_context && wd.exclusive_output_requested) {
+		rendering_context->window_set_exclusive_output_wanted(p_window_id, wd.window_focused);
+	}
+#endif
 
 	if ((tablet_get_current_driver() == "wintab") && wintab_available && wd.wtctx) {
 		wintab_WTEnable(wd.wtctx, wd.activate_state);
@@ -8730,7 +8891,9 @@ DisplayServerWindows::~DisplayServerWindows() {
 	if (windows.has(DisplayServerEnums::MAIN_WINDOW_ID)) {
 #ifdef RD_ENABLED
 		if (rendering_device) {
+			exclusive_output_hosting = exclusive_output_used;
 			rendering_device->screen_free(DisplayServerEnums::MAIN_WINDOW_ID);
+			exclusive_output_hosting = false;
 		}
 
 		if (rendering_context) {

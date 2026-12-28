@@ -391,6 +391,10 @@ class DisplayServerWindows : public DisplayServer {
 
 		// HDR
 		bool hdr_output_requested = false;
+		bool exclusive_output_requested = false;
+		HMONITOR exclusive_output_monitor = nullptr;
+		bool pos_changed_later = false; // Moved while an exclusive output change was hosted.
+		UINT pos_changed_flags = 0;
 		float hdr_output_reference_luminance = -1.0f;
 		float hdr_output_max_luminance = -1.0f;
 
@@ -494,6 +498,15 @@ class DisplayServerWindows : public DisplayServer {
 	bool use_raw_input = false;
 	bool disable_bulk_raw_input = false;
 	bool drop_events = false;
+
+	// The exclusive output (VK_EXT_full_screen_exclusive) of a window changes while its thread, this one, waits for the render
+	// thread and answers the window's messages: the driver can send some and wait for the answer. What would tell the game of
+	// them comes after the change, as the game could wait for the render thread in turn.
+	bool exclusive_output_used = false; // Some window has asked for it.
+	bool exclusive_output_hosting = false;
+	void _host_exclusive_output_changes();
+	void _change_exclusive_output(DisplayServerEnums::WindowID p_window, uint64_t p_done_event);
+	bool _keep_for_after_hosting(DisplayServerEnums::WindowID p_window, UINT uMsg, WPARAM wParam, LPARAM lParam);
 	bool in_dispatch_input_event = false;
 
 	WNDCLASSEXW wc;
@@ -729,6 +742,10 @@ public:
 
 	virtual void window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsync_mode, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
 	virtual DisplayServerEnums::VSyncMode window_get_vsync_mode(DisplayServerEnums::WindowID p_vsync_mode) const override;
+
+	virtual bool window_is_exclusive_output_supported(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
+	virtual void window_request_exclusive_output(const bool p_enable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+	virtual bool window_is_exclusive_output_active(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
 
 	virtual bool window_is_hdr_output_supported(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
 

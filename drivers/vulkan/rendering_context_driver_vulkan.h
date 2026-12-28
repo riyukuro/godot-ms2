@@ -32,8 +32,10 @@
 
 #ifdef VULKAN_ENABLED
 
+#include "core/math/vector2i.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/rendering_context_driver.h"
 
 #if defined(DEBUG_ENABLED)
@@ -60,6 +62,7 @@ public:
 		PFN_vkGetPhysicalDeviceSurfaceFormatsKHR GetPhysicalDeviceSurfaceFormatsKHR = nullptr;
 		PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR GetPhysicalDeviceSurfaceCapabilitiesKHR = nullptr;
 		PFN_vkGetPhysicalDeviceSurfacePresentModesKHR GetPhysicalDeviceSurfacePresentModesKHR = nullptr;
+		PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR GetPhysicalDeviceSurfaceCapabilities2KHR = nullptr; // Null without VK_KHR_get_surface_capabilities2.
 
 		// Debug utils.
 		PFN_vkCreateDebugUtilsMessengerEXT CreateDebugUtilsMessengerEXT = nullptr;
@@ -151,6 +154,11 @@ public:
 	virtual void surface_set_hdr_output_linear_luminance_scale(SurfaceID p_surface, float p_linear_luminance_scale) override;
 	virtual float surface_get_hdr_output_linear_luminance_scale(SurfaceID p_surface) const override;
 	virtual float surface_get_hdr_output_max_value(SurfaceID p_surface) const override;
+	virtual void surface_set_exclusive_output_wanted(SurfaceID p_surface, bool p_wanted) override;
+	virtual bool surface_is_exclusive_output_supported(SurfaceID p_surface) const override;
+	virtual bool surface_is_exclusive_output_active(SurfaceID p_surface) const override;
+	virtual bool surface_is_exclusive_output_change_due(SurfaceID p_surface) const override;
+	virtual void surface_set_exclusive_output_hosted(SurfaceID p_surface, bool p_hosted) override;
 	virtual uint32_t surface_get_width(SurfaceID p_surface) const override;
 	virtual uint32_t surface_get_height(SurfaceID p_surface) const override;
 	virtual void surface_set_needs_resize(SurfaceID p_surface, bool p_needs_resize) override;
@@ -174,7 +182,37 @@ public:
 		float hdr_reference_luminance = 200.0f;
 		float hdr_max_luminance = 1000.0f;
 		float hdr_linear_luminance_scale = 100.0f;
+
+		// Exclusive output (VK_EXT_full_screen_exclusive, Windows). The main thread says whether it is wanted now, and counts
+		// each time it asks. The render thread answers when it makes the swap chain; an ask it could not serve, or whose mode
+		// was lost, is not tried again: only a new one is.
+		void *platform_window = nullptr; // The HWND, for surface_get_monitor.
+		void *exclusive_asked_monitor = nullptr; // Main thread only.
+		SafeFlag exclusive_wanted;
+		SafeNumeric<uint32_t> exclusive_ask;
+		SafeFlag exclusive_supported; // By the monitor the last swap chain was made on.
+		SafeFlag exclusive_active;
+		SafeFlag exclusive_due; // The swap chain has to be looked at again, or changed, by the next hosted change.
+		SafeFlag exclusive_hosted; // The window's thread waits and answers its messages.
+		uint32_t exclusive_refused_ask = 0; // Render thread only.
+		// Render thread only: when it was last taken, and for which asks. A driver that ends each swap chain at once, or takes the
+		// focus with the monitor, would else go round for ever: a few times for one ask in this time, or these for any.
+		static const uint32_t EXCLUSIVE_TAKES_MAX = 10;
+		static const uint32_t EXCLUSIVE_TAKES_MAX_PER_ASK = 4;
+		static const uint64_t EXCLUSIVE_TAKES_MSEC = 15000;
+		struct ExclusiveTake {
+			uint64_t msec = 0; // 0: none.
+			uint32_t ask = 0;
+		};
+		ExclusiveTake exclusive_takes[EXCLUSIVE_TAKES_MAX];
+		uint32_t exclusive_takes_next = 0;
 	};
+
+	// A setting its swap chain is made with has changed.
+	static void surface_setting_changed(Surface *p_surface);
+
+	// The monitor a window is on (a HMONITOR) and its size in pixels; null where there is no exclusive output.
+	virtual void *surface_get_monitor(SurfaceID p_surface, Size2i &r_size) const { return nullptr; }
 
 	VkInstance instance_get() const;
 	VkPhysicalDevice physical_device_get(uint32_t p_device_index) const;

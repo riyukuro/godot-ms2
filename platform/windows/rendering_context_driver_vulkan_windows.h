@@ -51,6 +51,8 @@ public:
 
 	RenderingContextDriverVulkanWindows();
 	~RenderingContextDriverVulkanWindows() override;
+
+	void *surface_get_monitor(SurfaceID p_surface, Size2i &r_size) const override final;
 };
 
 #endif // VULKAN_ENABLED

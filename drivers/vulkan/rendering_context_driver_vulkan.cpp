@@ -441,6 +441,11 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 		_register_requested_instance_extension(VK_EXT_DEBUG_REPORT_EXTENSION_NAME, false);
 	}
 
+#ifdef WINDOWS_ENABLED
+	// Asks a surface whether it can have its monitor exclusively (VK_EXT_full_screen_exclusive).
+	_register_requested_instance_extension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, false);
+#endif
+
 	// This extension allows us to use the properties2 features to query additional device capabilities.
 	_register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
 
@@ -811,6 +816,9 @@ Error RenderingContextDriverVulkan::_initialize_instance() {
 	functions.GetPhysicalDeviceSurfaceFormatsKHR = PFN_vkGetPhysicalDeviceSurfaceFormatsKHR(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceSurfaceFormatsKHR"));
 	functions.GetPhysicalDeviceSurfaceCapabilitiesKHR = PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
 	functions.GetPhysicalDeviceSurfacePresentModesKHR = PFN_vkGetPhysicalDeviceSurfacePresentModesKHR(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
+	if (enabled_instance_extension_names.has(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
+		functions.GetPhysicalDeviceSurfaceCapabilities2KHR = PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR(vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"));
+	}
 
 	// Debug utils and report.
 	if (has_debug_utils_extension) {
@@ -1000,15 +1008,28 @@ RenderingContextDriver::SurfaceID RenderingContextDriverVulkan::surface_create(c
 
 void RenderingContextDriverVulkan::surface_set_size(SurfaceID p_surface, uint32_t p_width, uint32_t p_height) {
 	Surface *surface = (Surface *)(p_surface);
+	if (surface->exclusive_active.is_set() && surface->exclusive_wanted.is_set() && surface->width == p_width && surface->height == p_height) {
+		return; // The driver moved the window or gave it a new frame when it took the monitor. Another swap chain would do that again.
+	}
 	surface->width = p_width;
 	surface->height = p_height;
-	surface->needs_resize = true;
+	surface_setting_changed(surface);
+}
+
+void RenderingContextDriverVulkan::surface_setting_changed(Surface *p_surface) {
+	p_surface->needs_resize = true;
+	if (p_surface->exclusive_wanted.is_set() || p_surface->exclusive_active.is_set()) {
+		p_surface->exclusive_due.set();
+	}
 }
 
 void RenderingContextDriverVulkan::surface_set_vsync_mode(SurfaceID p_surface, DisplayServerEnums::VSyncMode p_vsync_mode) {
 	Surface *surface = (Surface *)(p_surface);
+	if (surface->vsync_mode != p_vsync_mode && surface->exclusive_wanted.is_set() && !surface->exclusive_active.is_set()) {
+		surface->exclusive_ask.increment(); // It can have been refused for the old mode.
+	}
 	surface->vsync_mode = p_vsync_mode;
-	surface->needs_resize = true;
+	surface_setting_changed(surface);
 }
 
 DisplayServerEnums::VSyncMode RenderingContextDriverVulkan::surface_get_vsync_mode(SurfaceID p_surface) const {
@@ -1019,7 +1040,7 @@ DisplayServerEnums::VSyncMode RenderingContextDriverVulkan::surface_get_vsync_mo
 void RenderingContextDriverVulkan::surface_set_hdr_output_enabled(SurfaceID p_surface, bool p_enabled) {
 	Surface *surface = (Surface *)(p_surface);
 	surface->hdr_output = p_enabled;
-	surface->needs_resize = true;
+	surface_setting_changed(surface);
 }
 
 bool RenderingContextDriverVulkan::surface_get_hdr_output_enabled(SurfaceID p_surface) const {
@@ -1060,6 +1081,47 @@ float RenderingContextDriverVulkan::surface_get_hdr_output_linear_luminance_scal
 float RenderingContextDriverVulkan::surface_get_hdr_output_max_value(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
 	return MAX(surface->hdr_max_luminance / MAX(surface->hdr_reference_luminance, 1.0f), 1.0f);
+}
+
+void RenderingContextDriverVulkan::surface_set_exclusive_output_wanted(SurfaceID p_surface, bool p_wanted) {
+	Surface *surface = (Surface *)(p_surface);
+	if (p_wanted) {
+		Size2i monitor_size;
+		void *monitor = surface_get_monitor(p_surface, monitor_size);
+		if (surface->exclusive_active.is_set() && surface->exclusive_wanted.is_set() && surface->exclusive_asked_monitor == monitor) {
+			return; // It has it.
+		}
+		surface->exclusive_asked_monitor = monitor;
+		surface->exclusive_ask.increment();
+		surface->exclusive_wanted.set();
+	} else {
+		if (!surface->exclusive_wanted.is_set()) {
+			return;
+		}
+		surface->exclusive_wanted.clear();
+	}
+	// The mode belongs to the swap chain: another one is made, unless it turns out that nothing changes.
+	surface->exclusive_due.set();
+}
+
+bool RenderingContextDriverVulkan::surface_is_exclusive_output_supported(SurfaceID p_surface) const {
+	return ((Surface *)(p_surface))->exclusive_supported.is_set();
+}
+
+bool RenderingContextDriverVulkan::surface_is_exclusive_output_active(SurfaceID p_surface) const {
+	return ((Surface *)(p_surface))->exclusive_active.is_set();
+}
+
+bool RenderingContextDriverVulkan::surface_is_exclusive_output_change_due(SurfaceID p_surface) const {
+	return ((Surface *)(p_surface))->exclusive_due.is_set();
+}
+
+void RenderingContextDriverVulkan::surface_set_exclusive_output_hosted(SurfaceID p_surface, bool p_hosted) {
+	Surface *surface = (Surface *)(p_surface);
+	if (p_hosted) {
+		surface->exclusive_due.clear(); // Before the look at it: what comes after that is due again.
+	}
+	surface->exclusive_hosted.set_to(p_hosted);
 }
 
 uint32_t RenderingContextDriverVulkan::surface_get_width(SurfaceID p_surface) const {

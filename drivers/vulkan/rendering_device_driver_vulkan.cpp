@@ -637,6 +637,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
 
+#ifdef WINDOWS_ENABLED
+	if (context_driver->functions_get().GetPhysicalDeviceSurfaceCapabilities2KHR != nullptr) {
+		_register_requested_device_extension(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME, false);
+	}
+#endif
+
 	pt_denoiser_extensions.clear();
 	if (PtDenoiserPlugin::claim_device(this)) {
 		// Optional here: when one is missing the device still comes up and only the plugin stays off.
@@ -1652,6 +1658,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		device_functions.GetSwapchainImagesKHR = PFN_vkGetSwapchainImagesKHR(functions.GetDeviceProcAddr(vk_device, "vkGetSwapchainImagesKHR"));
 		device_functions.AcquireNextImageKHR = PFN_vkAcquireNextImageKHR(functions.GetDeviceProcAddr(vk_device, "vkAcquireNextImageKHR"));
 		device_functions.QueuePresentKHR = PFN_vkQueuePresentKHR(functions.GetDeviceProcAddr(vk_device, "vkQueuePresentKHR"));
+
+#ifdef WINDOWS_ENABLED
+		if (enabled_device_extension_names.has(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME)) {
+			device_functions.GetPhysicalDeviceSurfacePresentModes2EXT = PFN_vkGetPhysicalDeviceSurfacePresentModes2EXT(vkGetInstanceProcAddr(context_driver->instance_get(), "vkGetPhysicalDeviceSurfacePresentModes2EXT"));
+			device_functions.AcquireFullScreenExclusiveModeEXT = PFN_vkAcquireFullScreenExclusiveModeEXT(functions.GetDeviceProcAddr(vk_device, "vkAcquireFullScreenExclusiveModeEXT"));
+			device_functions.ReleaseFullScreenExclusiveModeEXT = PFN_vkReleaseFullScreenExclusiveModeEXT(functions.GetDeviceProcAddr(vk_device, "vkReleaseFullScreenExclusiveModeEXT"));
+		}
+#endif
 
 		if (enabled_device_extension_names.has(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
 			device_functions.CreateRenderPass2KHR = PFN_vkCreateRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRenderPass2KHR"));
@@ -3535,10 +3549,17 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			if (results[i] == VK_ERROR_OUT_OF_DATE_KHR) {
 				context_driver->surface_set_needs_resize(swap_chain->surface, true);
 				any_result_is_out_of_date = true;
+				_swap_chain_left_to_host(swap_chain);
+			} else if (results[i] == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT || (err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT && p_swap_chains.size() == 1)) {
+				// The player went to another program, or the monitor changed. Goes on with a swap chain without the mode.
+				_swap_chain_refuse_exclusive(swap_chain, "lost at present");
+				context_driver->surface_set_needs_resize(swap_chain->surface, true);
+				_swap_chain_left_to_host(swap_chain);
+				any_result_is_out_of_date = true;
 			}
 		}
 
-		if (any_result_is_out_of_date || err == VK_ERROR_OUT_OF_DATE_KHR) {
+		if (any_result_is_out_of_date || err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
 			// It is possible for presentation to fail with out of date while acquire might've succeeded previously. This case
 			// will be considered a silent failure as it can be triggered easily by resizing a window in the OS natively.
 			return FAILED;
@@ -3840,6 +3861,15 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 			SwappyVk_destroySwapchain(vk_device, swap_chain->vk_swapchain);
 		}
 #endif
+#ifdef WINDOWS_ENABLED
+		if (swap_chain->exclusive) {
+			if (((RenderingContextDriverVulkan::Surface *)(swap_chain->surface))->exclusive_active.is_set()) {
+				device_functions.ReleaseFullScreenExclusiveModeEXT(vk_device, swap_chain->vk_swapchain);
+			}
+			swap_chain->exclusive = false;
+		}
+		((RenderingContextDriverVulkan::Surface *)(swap_chain->surface))->exclusive_active.clear();
+#endif
 		device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
 		swap_chain->vk_swapchain = VK_NULL_HANDLE;
 	}
@@ -3861,6 +3891,105 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 	}
 
 	swap_chain->present_semaphores.clear();
+}
+
+void RenderingDeviceDriverVulkan::_swap_chain_refuse_exclusive(SwapChain *p_swap_chain, const char *p_reason) {
+	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(p_swap_chain->surface);
+	surface->exclusive_refused_ask = p_swap_chain->exclusive_ask;
+	surface->exclusive_active.clear();
+	print_verbose(vformat("Vulkan: Exclusive full screen %s, going on without it.", p_reason));
+}
+
+// The driver may wait for an answer of the window when an exclusive swap chain goes, and the window's thread can be waiting for
+// this one. Such a swap chain is left alone until the window's thread hosts the change; no frame is shown until then.
+bool RenderingDeviceDriverVulkan::_swap_chain_left_to_host(SwapChain *p_swap_chain) {
+	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(p_swap_chain->surface);
+	if (!p_swap_chain->exclusive || surface->exclusive_hosted.is_set()) {
+		return false;
+	}
+	surface->needs_resize = true;
+	surface->exclusive_due.set();
+	return true;
+}
+
+#ifdef WINDOWS_ENABLED
+// Whether the swap chain about to be made takes its monitor exclusively, and with which structures. Also finds out whether the
+// surface could on the monitor its window is on now. Only a hosted change takes it. r_capabilities become the ones that hold for such a swap chain.
+bool RenderingDeviceDriverVulkan::_swap_chain_exclusive_info(SwapChain *p_swap_chain, VkSurfaceCapabilitiesKHR &r_capabilities, VkSurfaceFullScreenExclusiveInfoEXT &r_info, VkSurfaceFullScreenExclusiveWin32InfoEXT &r_monitor_info) {
+	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(p_swap_chain->surface);
+	if (device_functions.GetPhysicalDeviceSurfacePresentModes2EXT == nullptr || device_functions.AcquireFullScreenExclusiveModeEXT == nullptr || device_functions.ReleaseFullScreenExclusiveModeEXT == nullptr) {
+		return false;
+	}
+
+	Size2i monitor_size;
+	HMONITOR monitor = (HMONITOR)context_driver->surface_get_monitor(p_swap_chain->surface, monitor_size);
+	if (monitor == nullptr) {
+		surface->exclusive_supported.clear();
+		return false;
+	}
+
+	r_monitor_info = {};
+	r_monitor_info.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT;
+	r_monitor_info.hmonitor = monitor;
+	r_info = {};
+	r_info.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT;
+	r_info.pNext = &r_monitor_info;
+	r_info.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT;
+
+	VkPhysicalDeviceSurfaceInfo2KHR surface_info = {};
+	surface_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR;
+	surface_info.pNext = &r_info;
+	surface_info.surface = surface->vk_surface;
+	VkSurfaceCapabilitiesFullScreenExclusiveEXT exclusive_capabilities = {};
+	exclusive_capabilities.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_FULL_SCREEN_EXCLUSIVE_EXT;
+	VkSurfaceCapabilities2KHR capabilities = {};
+	capabilities.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR;
+	capabilities.pNext = &exclusive_capabilities;
+	VkResult err = context_driver->functions_get().GetPhysicalDeviceSurfaceCapabilities2KHR(physical_device, &surface_info, &capabilities);
+	const bool supported = err == VK_SUCCESS && exclusive_capabilities.fullScreenExclusiveSupported;
+	surface->exclusive_supported.set_to(supported);
+	if (!supported || !surface->exclusive_wanted.is_set()) {
+		return false;
+	}
+
+	// Read before the attempt: an ask that comes in the meantime is a new one.
+	p_swap_chain->exclusive_ask = surface->exclusive_ask.get();
+	if (p_swap_chain->exclusive_ask == surface->exclusive_refused_ask) {
+		return false;
+	}
+
+	// Only a window over the whole monitor can have it. Not a refusal: the window's next size is looked at again.
+	const VkExtent2D &extent = capabilities.surfaceCapabilities.currentExtent;
+	if (Size2i(extent.width, extent.height) != monitor_size) {
+		return false;
+	}
+
+	if (!surface->exclusive_hosted.is_set()) {
+		surface->exclusive_due.set();
+		return false;
+	}
+
+	r_capabilities = capabilities.surfaceCapabilities;
+	return true;
+}
+#endif
+
+bool RenderingDeviceDriverVulkan::swap_chain_needs_exclusive_change(SwapChainID p_swap_chain) {
+	DEV_ASSERT(p_swap_chain.id != 0);
+
+#ifdef WINDOWS_ENABLED
+	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
+	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(swap_chain->surface);
+	if (swap_chain->exclusive) {
+		return !surface->exclusive_wanted.is_set() || !surface->exclusive_active.is_set() || surface->needs_resize || swap_chain->exclusive_ask != surface->exclusive_ask.get();
+	}
+	VkSurfaceCapabilitiesKHR capabilities;
+	VkSurfaceFullScreenExclusiveInfoEXT info;
+	VkSurfaceFullScreenExclusiveWin32InfoEXT monitor_info;
+	return _swap_chain_exclusive_info(swap_chain, capabilities, info, monitor_info);
+#else
+	return false;
+#endif
 }
 
 RenderingDeviceDriver::SwapChainID RenderingDeviceDriverVulkan::swap_chain_create(RenderingContextDriver::SurfaceID p_surface) {
@@ -3894,6 +4023,12 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	VkSurfaceCapabilitiesKHR surface_capabilities = {};
 	VkResult err = functions.GetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface->vk_surface, &surface_capabilities);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan surface capabilities (VkResult error %d).", err));
+
+#ifdef WINDOWS_ENABLED
+	VkSurfaceFullScreenExclusiveInfoEXT exclusive_info;
+	VkSurfaceFullScreenExclusiveWin32InfoEXT exclusive_monitor_info;
+	const bool exclusive = _swap_chain_exclusive_info(swap_chain, surface_capabilities, exclusive_info, exclusive_monitor_info);
+#endif
 
 	// No swapchain yet, this is the first time we're creating it.
 	if (!swap_chain->vk_swapchain) {
@@ -3968,6 +4103,25 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	}
 
 	bool present_mode_available = present_modes.has(present_mode);
+#ifdef WINDOWS_ENABLED
+	if (exclusive && present_mode_available) {
+		// The exclusive mode can have fewer: the player's V-Sync choice goes first.
+		VkPhysicalDeviceSurfaceInfo2KHR surface_info = {};
+		surface_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR;
+		surface_info.pNext = &exclusive_info;
+		surface_info.surface = surface->vk_surface;
+		present_modes_count = 0;
+		err = device_functions.GetPhysicalDeviceSurfacePresentModes2EXT(physical_device, &surface_info, &present_modes_count, nullptr);
+		present_modes.resize(err == VK_SUCCESS ? present_modes_count : 0);
+		if (!present_modes.is_empty()) {
+			err = device_functions.GetPhysicalDeviceSurfacePresentModes2EXT(physical_device, &surface_info, &present_modes_count, present_modes.ptr());
+		}
+		if (err != VK_SUCCESS || !present_modes.has(present_mode)) {
+			_swap_chain_refuse_exclusive(swap_chain, "has not the V-Sync mode");
+			return swap_chain_resize(p_cmd_queue, p_swap_chain, p_desired_framebuffer_count);
+		}
+	}
+#endif
 	if (!present_mode_available) {
 		// Present mode is not available, fall back to FIFO which is guaranteed to be supported.
 		WARN_PRINT(vformat("The requested V-Sync mode %s is not available. Falling back to V-Sync mode Enabled.", present_mode_name));
@@ -4048,7 +4202,43 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.compositeAlpha = composite_alpha;
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
-	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+#ifdef WINDOWS_ENABLED
+	if (exclusive) {
+		const uint64_t now = OS::get_singleton()->get_ticks_msec();
+		uint32_t takes = 0;
+		uint32_t takes_for_ask = 0;
+		for (const RenderingContextDriverVulkan::Surface::ExclusiveTake &take : surface->exclusive_takes) {
+			if (take.msec != 0 && now - take.msec < RenderingContextDriverVulkan::Surface::EXCLUSIVE_TAKES_MSEC) {
+				takes++;
+				takes_for_ask += take.ask == swap_chain->exclusive_ask;
+			}
+		}
+		if (takes >= RenderingContextDriverVulkan::Surface::EXCLUSIVE_TAKES_MAX || takes_for_ask >= RenderingContextDriverVulkan::Surface::EXCLUSIVE_TAKES_MAX_PER_ASK) {
+			_swap_chain_refuse_exclusive(swap_chain, "taken too often in a short time");
+			return swap_chain_resize(p_cmd_queue, p_swap_chain, p_desired_framebuffer_count);
+		}
+		surface->exclusive_takes[surface->exclusive_takes_next] = { MAX(now, uint64_t(1)), swap_chain->exclusive_ask };
+		surface->exclusive_takes_next = (surface->exclusive_takes_next + 1) % RenderingContextDriverVulkan::Surface::EXCLUSIVE_TAKES_MAX;
+
+		swap_create_info.pNext = &exclusive_info;
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		if (err != VK_SUCCESS) {
+			swap_chain->vk_swapchain = VK_NULL_HANDLE;
+			_swap_chain_refuse_exclusive(swap_chain, "refused with the swap chain");
+			return swap_chain_resize(p_cmd_queue, p_swap_chain, p_desired_framebuffer_count);
+		}
+		// Without the mode this swap chain cannot present, so a failure needs another one.
+		swap_chain->exclusive = true;
+		err = device_functions.AcquireFullScreenExclusiveModeEXT(vk_device, swap_chain->vk_swapchain);
+		if (err != VK_SUCCESS) {
+			_swap_chain_refuse_exclusive(swap_chain, "refused by the monitor");
+			return swap_chain_resize(p_cmd_queue, p_swap_chain, p_desired_framebuffer_count);
+		}
+		surface->exclusive_active.set();
+		print_verbose("Vulkan: Exclusive full screen active.");
+	} else
+#endif
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
@@ -4198,7 +4388,7 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE) || context_driver->surface_get_needs_resize(swap_chain->surface)) {
 		// The surface does not have a valid swap chain or it indicates it requires a resize.
-		r_resize_required = true;
+		r_resize_required = !_swap_chain_left_to_host(swap_chain);
 		return FramebufferID();
 	}
 
@@ -4229,13 +4419,16 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
 	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
-	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+	if (err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
+		_swap_chain_refuse_exclusive(swap_chain, "lost at acquire");
+	}
+	if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
 		// Out of date leaves the semaphore in a signaled state that will never finish, so it's necessary to recreate it.
 		bool semaphore_recreated = _recreate_image_semaphore(command_queue, semaphore_index, true);
 		ERR_FAIL_COND_V_MSG(!semaphore_recreated, FramebufferID(), "Couldn't recreate Vulkan semaphore after swapchain becoming out of date.");
 
 		// Swap chain is out of date and must be recreated.
-		r_resize_required = true;
+		r_resize_required = !_swap_chain_left_to_host(swap_chain);
 		return FramebufferID();
 	} else if (err != VK_SUCCESS && err != VK_SUBOPTIMAL_KHR) {
 		// Swap chain failed to present but the reason is unknown.

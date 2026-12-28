@@ -5977,6 +5977,34 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 	return OK;
 }
 
+// Runs on the render thread between two frames, while the window's thread waits for it and answers the window's messages.
+void RenderingDevice::screen_change_exclusive_output(DisplayServerEnums::WindowID p_screen) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it == screen_swap_chains.end() || !driver->swap_chain_needs_exclusive_change(it->value)) {
+		return;
+	}
+
+	screen_framebuffers.erase(p_screen);
+	uint32_t to_present_index = 0;
+	while (to_present_index < frames[frame].swap_chains_to_present.size()) {
+		if (frames[frame].swap_chains_to_present[to_present_index] == it->value) {
+			driver->command_queue_execute_and_present(present_queue, {}, {}, {}, {}, it->value);
+			frames[frame].swap_chains_to_present.remove_at(to_present_index);
+		} else {
+			to_present_index++;
+		}
+	}
+	_flush_and_stall_for_all_frames();
+
+	RenderingContextDriver::SurfaceID surface = context->surface_get_from_window(p_screen);
+	context->surface_set_needs_resize(surface, false);
+	if (driver->swap_chain_resize(main_queue, it->value, _get_swap_chain_desired_count()) != OK) {
+		context->surface_set_needs_resize(surface, true); // The window can be minimized. The next frame tries again.
+	}
+}
+
 Size2i RenderingDevice::_screen_get_size(DisplayServerEnums::WindowID p_screen) const {
 	// What is drawn on the screen goes to the swap chain's framebuffers, so their size is the one that counts.
 	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);

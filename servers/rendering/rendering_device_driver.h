@@ -468,6 +468,9 @@ public:
 	// The swap chain won't be valid for use until it is resized at least once.
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) = 0;
 
+	// Whether the swap chain has to be made again for its window to get, give back or keep its monitor exclusively.
+	virtual bool swap_chain_needs_exclusive_change(SwapChainID p_swap_chain) { return false; }
+
 	// The swap chain must not be in use when a resize is requested. Wait until all rendering associated to the swap chain is finished before resizing it.
 	virtual Error swap_chain_resize(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, uint32_t p_desired_framebuffer_count) = 0;
 

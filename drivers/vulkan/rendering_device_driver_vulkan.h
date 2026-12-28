@@ -124,6 +124,11 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkGetSwapchainImagesKHR GetSwapchainImagesKHR = nullptr;
 		PFN_vkAcquireNextImageKHR AcquireNextImageKHR = nullptr;
 		PFN_vkQueuePresentKHR QueuePresentKHR = nullptr;
+#ifdef WINDOWS_ENABLED
+		PFN_vkGetPhysicalDeviceSurfacePresentModes2EXT GetPhysicalDeviceSurfacePresentModes2EXT = nullptr;
+		PFN_vkAcquireFullScreenExclusiveModeEXT AcquireFullScreenExclusiveModeEXT = nullptr;
+		PFN_vkReleaseFullScreenExclusiveModeEXT ReleaseFullScreenExclusiveModeEXT = nullptr;
+#endif
 		PFN_vkCreateRenderPass2KHR CreateRenderPass2KHR = nullptr;
 		PFN_vkCmdEndRenderPass2KHR EndRenderPass2KHR = nullptr;
 
@@ -455,6 +460,8 @@ private:
 		RenderPassID render_pass;
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
+		bool exclusive = false; // Has its monitor exclusively, or had it and lost it. Only a hosted change makes or frees such a one.
+		uint32_t exclusive_ask = 0; // The ask (Surface::exclusive_ask) it was made for.
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif
@@ -462,9 +469,15 @@ private:
 
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
+	void _swap_chain_refuse_exclusive(SwapChain *p_swap_chain, const char *p_reason);
+	bool _swap_chain_left_to_host(SwapChain *p_swap_chain);
+#ifdef WINDOWS_ENABLED
+	bool _swap_chain_exclusive_info(SwapChain *p_swap_chain, VkSurfaceCapabilitiesKHR &r_capabilities, VkSurfaceFullScreenExclusiveInfoEXT &r_info, VkSurfaceFullScreenExclusiveWin32InfoEXT &r_monitor_info);
+#endif
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
+	virtual bool swap_chain_needs_exclusive_change(SwapChainID p_swap_chain) override final;
 	virtual Error swap_chain_resize(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, uint32_t p_desired_framebuffer_count) override final;
 	virtual FramebufferID swap_chain_acquire_framebuffer(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, bool &r_resize_required) override final;
 	virtual RenderPassID swap_chain_get_render_pass(SwapChainID p_swap_chain) override final;

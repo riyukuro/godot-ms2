@@ -65,7 +65,19 @@ RenderingContextDriver::SurfaceID RenderingContextDriverVulkanWindows::surface_c
 
 	Surface *surface = memnew(Surface);
 	surface->vk_surface = vk_surface;
+	surface->platform_window = wpd->window;
 	return SurfaceID(surface);
+}
+
+void *RenderingContextDriverVulkanWindows::surface_get_monitor(SurfaceID p_surface, Size2i &r_size) const {
+	HMONITOR monitor = MonitorFromWindow((HWND)((const Surface *)(p_surface))->platform_window, MONITOR_DEFAULTTONEAREST);
+	MONITORINFO info = {};
+	info.cbSize = sizeof(info);
+	if (monitor == nullptr || !GetMonitorInfoW(monitor, &info)) {
+		return nullptr;
+	}
+	r_size = Size2i(info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+	return monitor;
 }
 
 #endif // WINDOWS_ENABLED && VULKAN_ENABLED

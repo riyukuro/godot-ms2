@@ -2338,6 +2338,20 @@
 				Returns [code]true[/code] if the window specified by [param window_id] is focused.
 			</description>
 		</method>
+		<method name="window_is_exclusive_output_active" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="window_id" type="int" default="0" />
+			<description>
+				Returns [code]true[/code] while the window specified by [param window_id] has its screen exclusively, that is, after [method window_request_exclusive_output] was granted and until the window loses the focus or the system takes the screen back.
+			</description>
+		</method>
+		<method name="window_is_exclusive_output_supported" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="window_id" type="int" default="0" />
+			<description>
+				Returns [code]true[/code] if the window specified by [param window_id] could have the screen it is on exclusively. Only on Windows with the Vulkan driver, when the graphics driver offers it for this screen. Direct3D 12 has no such mode.
+			</description>
+		</method>
 		<method name="window_is_hdr_output_enabled" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="window_id" type="int" default="0" />
@@ -2392,6 +2406,14 @@
 			<param index="0" name="window_id" type="int" default="0" />
 			<description>
 				Makes the window specified by [param window_id] request attention, which is materialized by the window title and taskbar entry blinking until the window is focused. This usually has no visible effect if the window is currently focused. The exact behavior varies depending on the operating system.
+			</description>
+		</method>
+		<method name="window_request_exclusive_output">
+			<return type="void" />
+			<param index="0" name="enable" type="bool" />
+			<param index="1" name="window_id" type="int" default="0" />
+			<description>
+				Asks for the screen of the window specified by [param window_id] to be the window's alone, past the system's compositor. The window has to be borderless and cover the whole screen; the screen's resolution is not changed. The screen is given back whenever the window loses the focus, and asked for again when the focus returns. If it is not granted, or is lost, the window goes on as before; see [method window_is_exclusive_output_active]. Does nothing where [method window_is_exclusive_output_supported] returns [code]false[/code].
 			</description>
 		</method>
 		<method name="window_request_hdr_output">

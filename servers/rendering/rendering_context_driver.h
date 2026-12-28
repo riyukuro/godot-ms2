@@ -60,6 +60,11 @@ public:
 	void window_set_hdr_output_linear_luminance_scale(DisplayServerEnums::WindowID p_window, float p_linear_luminance_scale);
 	float window_get_hdr_output_linear_luminance_scale(DisplayServerEnums::WindowID p_window) const;
 	float window_get_output_max_linear_value(DisplayServerEnums::WindowID p_window) const;
+	void window_set_exclusive_output_wanted(DisplayServerEnums::WindowID p_window, bool p_wanted);
+	bool window_is_exclusive_output_supported(DisplayServerEnums::WindowID p_window) const;
+	bool window_is_exclusive_output_active(DisplayServerEnums::WindowID p_window) const;
+	bool window_is_exclusive_output_change_due(DisplayServerEnums::WindowID p_window) const;
+	void window_set_exclusive_output_hosted(DisplayServerEnums::WindowID p_window, bool p_hosted);
 	void window_destroy(DisplayServerEnums::WindowID p_window);
 
 public:
@@ -114,6 +119,14 @@ public:
 	virtual void surface_set_hdr_output_linear_luminance_scale(SurfaceID p_surface, float p_linear_luminance_scale) = 0;
 	virtual float surface_get_hdr_output_linear_luminance_scale(SurfaceID p_surface) const = 0;
 	virtual float surface_get_hdr_output_max_value(SurfaceID p_surface) const = 0;
+	// Exclusive access to the monitor the window covers. Only drivers that have such a mode implement these.
+	virtual void surface_set_exclusive_output_wanted(SurfaceID p_surface, bool p_wanted) {}
+	virtual bool surface_is_exclusive_output_supported(SurfaceID p_surface) const { return false; }
+	virtual bool surface_is_exclusive_output_active(SurfaceID p_surface) const { return false; }
+	// The driver may talk to the window while it takes or gives back the monitor, and waits for the answer. So that happens only
+	// in RenderingDevice::screen_change_exclusive_output(), while the window's thread waits with its messages answered (hosted).
+	virtual bool surface_is_exclusive_output_change_due(SurfaceID p_surface) const { return false; }
+	virtual void surface_set_exclusive_output_hosted(SurfaceID p_surface, bool p_hosted) {}
 	virtual uint32_t surface_get_width(SurfaceID p_surface) const = 0;
 	virtual uint32_t surface_get_height(SurfaceID p_surface) const = 0;
 	virtual void surface_set_needs_resize(SurfaceID p_surface, bool p_needs_resize) = 0;

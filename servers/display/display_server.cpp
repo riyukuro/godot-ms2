@@ -1304,6 +1304,17 @@ DisplayServerEnums::VSyncMode DisplayServer::window_get_vsync_mode(DisplayServer
 	return DisplayServerEnums::VSyncMode::VSYNC_ENABLED;
 }
 
+bool DisplayServer::window_is_exclusive_output_supported(DisplayServerEnums::WindowID p_window) const {
+	return false;
+}
+
+void DisplayServer::window_request_exclusive_output(const bool p_enable, DisplayServerEnums::WindowID p_window) {
+}
+
+bool DisplayServer::window_is_exclusive_output_active(DisplayServerEnums::WindowID p_window) const {
+	return false;
+}
+
 bool DisplayServer::window_is_hdr_output_supported(DisplayServerEnums::WindowID p_window) const {
 	return false;
 }
@@ -1558,6 +1569,10 @@ void DisplayServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("window_set_vsync_mode", "vsync_mode", "window_id"), &DisplayServer::window_set_vsync_mode, DEFVAL(DisplayServerEnums::MAIN_WINDOW_ID));
 	ClassDB::bind_method(D_METHOD("window_get_vsync_mode", "window_id"), &DisplayServer::window_get_vsync_mode, DEFVAL(DisplayServerEnums::MAIN_WINDOW_ID));
+
+	ClassDB::bind_method(D_METHOD("window_is_exclusive_output_supported", "window_id"), &DisplayServer::window_is_exclusive_output_supported, DEFVAL(DisplayServerEnums::MAIN_WINDOW_ID));
+	ClassDB::bind_method(D_METHOD("window_request_exclusive_output", "enable", "window_id"), &DisplayServer::window_request_exclusive_output, DEFVAL(DisplayServerEnums::MAIN_WINDOW_ID));
+	ClassDB::bind_method(D_METHOD("window_is_exclusive_output_active", "window_id"), &DisplayServer::window_is_exclusive_output_active, DEFVAL(DisplayServerEnums::MAIN_WINDOW_ID));
 
 	ClassDB::bind_method(D_METHOD("window_is_hdr_output_supported", "window_id"), &DisplayServer::window_is_hdr_output_supported, DEFVAL(DisplayServerEnums::MAIN_WINDOW_ID));
 

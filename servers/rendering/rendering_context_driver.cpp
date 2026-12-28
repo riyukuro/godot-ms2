@@ -75,6 +75,35 @@ DisplayServerEnums::VSyncMode RenderingContextDriver::window_get_vsync_mode(Disp
 	}
 }
 
+void RenderingContextDriver::window_set_exclusive_output_wanted(DisplayServerEnums::WindowID p_window, bool p_wanted) {
+	SurfaceID surface = surface_get_from_window(p_window);
+	if (surface) {
+		surface_set_exclusive_output_wanted(surface, p_wanted);
+	}
+}
+
+bool RenderingContextDriver::window_is_exclusive_output_supported(DisplayServerEnums::WindowID p_window) const {
+	SurfaceID surface = surface_get_from_window(p_window);
+	return surface && surface_is_exclusive_output_supported(surface);
+}
+
+bool RenderingContextDriver::window_is_exclusive_output_active(DisplayServerEnums::WindowID p_window) const {
+	SurfaceID surface = surface_get_from_window(p_window);
+	return surface && surface_is_exclusive_output_active(surface);
+}
+
+bool RenderingContextDriver::window_is_exclusive_output_change_due(DisplayServerEnums::WindowID p_window) const {
+	SurfaceID surface = surface_get_from_window(p_window);
+	return surface && surface_is_exclusive_output_change_due(surface);
+}
+
+void RenderingContextDriver::window_set_exclusive_output_hosted(DisplayServerEnums::WindowID p_window, bool p_hosted) {
+	SurfaceID surface = surface_get_from_window(p_window);
+	if (surface) {
+		surface_set_exclusive_output_hosted(surface, p_hosted);
+	}
+}
+
 void RenderingContextDriver::window_set_hdr_output_enabled(DisplayServerEnums::WindowID p_window, bool p_enabled) {
 	SurfaceID surface = surface_get_from_window(p_window);
 	if (surface) {
