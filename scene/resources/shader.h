@@ -63,7 +63,7 @@ private:
 
 	Mode mode = MODE_SPATIAL;
 	HashSet<Ref<ShaderInclude>> include_dependencies;
-	String code;
+	CharString code; // UTF-8: a quarter of a String
 	String include_path;
 
 	HashMap<StringName, HashMap<int, Ref<Texture>>> default_textures;

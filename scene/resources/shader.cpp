@@ -97,7 +97,7 @@ void Shader::set_code(const String &p_code) {
 		E->disconnect_changed(callable_mp(this, &Shader::_dependency_changed));
 	}
 
-	code = p_code;
+	code = p_code.utf8();
 	preprocessed_code = p_code;
 	preprocessed_code_rt = p_code;
 
@@ -165,7 +165,7 @@ void Shader::set_code(const String &p_code) {
 
 String Shader::get_code() const {
 	_update_shader();
-	return code;
+	return String::utf8(code.get_data(), code.length());
 }
 
 void Shader::inspect_native_shader_code() {
@@ -217,7 +217,7 @@ void Shader::get_shader_uniform_list(List<PropertyInfo> *p_params, bool p_get_gr
 				DocData::PropertyDoc prop_doc;
 				prop_doc.name = "shader_parameter/" + pi.name;
 				const RegEx pattern("/\\*\\*\\s([^*]|[\\r\\n]|(\\*+([^*/]|[\\r\\n])))*\\*+/\\s*uniform\\s+\\w+\\s+" + pi.name + "(?=[\\s:;=])");
-				Ref<RegExMatch> pattern_ref = pattern.search(code);
+				Ref<RegExMatch> pattern_ref = pattern.search(String::utf8(code.get_data(), code.length()));
 				if (pattern_ref.is_valid()) {
 					RegExMatch *match = pattern_ref.ptr();
 					const RegEx pattern_tip("\\/\\*\\*([\\s\\S]*?)\\*/");

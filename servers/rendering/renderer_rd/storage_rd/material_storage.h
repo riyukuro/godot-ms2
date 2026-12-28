@@ -300,7 +300,7 @@ private:
 	struct Shader {
 		Mutex *mutex = nullptr;
 		ShaderData *data = nullptr;
-		String code;
+		CharString code; // UTF-8: a quarter of a String
 		// Same source preprocessed with `RT=1`. Set by `shader_set_code_rt`.
 		String code_rt;
 		// 128-bit identity of the source RT hit groups are built from: code_rt, or code when there is none.
@@ -528,6 +528,7 @@ public:
 	virtual void shader_free(RID p_rid) override;
 
 	virtual void shader_set_code(RID p_shader, const String &p_code) override;
+	static bool rt_shader_state_enabled();
 	virtual void shader_set_code_rt(RID p_shader, const String &p_code_rt) override;
 	virtual void shader_set_builtin_standard_3d(RID p_shader, bool p_enabled) override;
 	virtual void shader_set_path_hint(RID p_shader, const String &p_path) override;

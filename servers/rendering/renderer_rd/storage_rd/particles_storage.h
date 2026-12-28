@@ -364,8 +364,6 @@ private:
 		Vector<uint32_t> ubo_offsets;
 		uint32_t ubo_size = 0;
 
-		String code;
-
 		PipelineDeferredRD pipeline;
 
 		bool uses_time = false;

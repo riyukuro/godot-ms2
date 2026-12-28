@@ -2393,13 +2393,13 @@ void MaterialStorage::shader_free(RID p_rid) {
 
 // Shader RT code and hashes are only read by the path tracer, which needs rendering/pathtracing/enabled
 // (a restart setting, read once). Without it shader loads skip the hashing.
-static bool _rt_shader_state_enabled() {
+bool MaterialStorage::rt_shader_state_enabled() {
 	static const bool enabled = bool(GLOBAL_GET("rendering/pathtracing/enabled"));
 	return enabled;
 }
 
 void MaterialStorage::Shader::update_rt_hashes() {
-	const String &source = code_rt.is_empty() ? code : code_rt;
+	const String source = code_rt.is_empty() ? String::utf8(code.get_data(), code.length()) : code_rt;
 	if (source.is_empty()) {
 		code_rt_hash = 0;
 		code_rt_hash_b = 0;
@@ -2418,8 +2418,8 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 
 	MutexLock lock(*shader->mutex);
 
-	shader->code = p_code;
-	if (_rt_shader_state_enabled()) {
+	shader->code = p_code.utf8();
+	if (rt_shader_state_enabled()) {
 		shader->update_rt_hashes();
 	}
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
@@ -2544,7 +2544,7 @@ void MaterialStorage::shader_set_path_hint(RID p_shader, const String &p_path) {
 String MaterialStorage::shader_get_code(RID p_shader) const {
 	Shader *shader = shader_owner.get_or_null(p_shader);
 	ERR_FAIL_NULL_V(shader, String());
-	return shader->code;
+	return String::utf8(shader->code.get_data(), shader->code.length());
 }
 
 void MaterialStorage::get_shader_parameter_list(RID p_shader, List<PropertyInfo> *p_param_list) const {
@@ -2844,7 +2844,7 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 String MaterialStorage::material_get_shader_code(RID p_material) const {
 	const Material *material = material_owner.get_or_null(p_material);
 	if (material && material->shader) {
-		return material->shader->code;
+		return String::utf8(material->shader->code.get_data(), material->shader->code.length());
 	}
 	return String();
 }
@@ -2855,7 +2855,7 @@ String MaterialStorage::material_get_shader_code_rt(RID p_material) const {
 		if (!material->shader->code_rt.is_empty()) {
 			return material->shader->code_rt;
 		}
-		return material->shader->code;
+		return String::utf8(material->shader->code.get_data(), material->shader->code.length());
 	}
 	return String();
 }
