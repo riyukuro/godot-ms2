@@ -62,6 +62,9 @@
 #include "../thirdparty/mono_delegates.h"
 
 #include "platform/android/file_access_android.h"
+
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 #endif
 
@@ -89,6 +92,10 @@ mono_assembly_load_from_full_fn mono_assembly_load_from_full = nullptr;
 mono_threads_enter_gc_safe_region_unbalanced_fn mono_threads_enter_gc_safe_region_unbalanced = nullptr;
 mono_set_signal_chaining_fn mono_set_signal_chaining = nullptr;
 mono_set_crash_chaining_fn mono_set_crash_chaining = nullptr;
+mono_threads_enter_gc_unsafe_region_fn mono_threads_enter_gc_unsafe_region = nullptr;
+mono_threads_exit_gc_unsafe_region_fn mono_threads_exit_gc_unsafe_region = nullptr;
+mono_stop_world_fn mono_stop_world = nullptr;
+mono_restart_world_fn mono_restart_world = nullptr;
 #endif
 #endif
 
@@ -363,6 +370,22 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_threads_enter_gc_safe_region_unbalanced", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_threads_enter_gc_safe_region_unbalanced = (mono_threads_enter_gc_safe_region_unbalanced_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_threads_enter_gc_unsafe_region", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_threads_enter_gc_unsafe_region = (mono_threads_enter_gc_unsafe_region_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_threads_exit_gc_unsafe_region", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_threads_exit_gc_unsafe_region = (mono_threads_exit_gc_unsafe_region_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_stop_world", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_stop_world = (mono_stop_world_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_restart_world", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_restart_world = (mono_restart_world_fn)symbol;
 
 	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_set_signal_chaining", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
@@ -897,6 +920,87 @@ GDMono::~GDMono() {
 
 	singleton = nullptr;
 }
+
+#if defined(ANDROID_ENABLED) && !defined(TOOLS_ENABLED)
+namespace {
+
+// Mono keeps arrays of 8000 bytes to 1 MB in sections of 1 MB cut into chunks of 4 KB, and never moves them. A section goes back to the
+// system when it is empty; the chunks between two living arrays stay in memory for the next array that fits. The start of a section
+// (sgen-los.c, LOSSection), the head of a run of free chunks (LOSFreeChunks), and the sizes of both:
+struct LargeSection {
+	LargeSection *next;
+	size_t free_chunks;
+	uint8_t *free_map; // one byte for each chunk, right behind this head; 1: free
+};
+struct FreeRun {
+	FreeRun *next;
+	size_t size;
+};
+constexpr uintptr_t SECTION_SIZE = 1024 * 1024;
+constexpr uintptr_t CHUNK_SIZE = 4096;
+constexpr int CHUNKS = SECTION_SIZE / CHUNK_SIZE;
+
+bool is_large_section(const LargeSection *p_section) {
+	if (((uintptr_t)p_section & (SECTION_SIZE - 1)) != 0 || p_section->free_map != (const uint8_t *)(p_section + 1) || p_section->free_map[0] != 0) {
+		return false;
+	}
+	size_t free = 0;
+	for (int i = 1; i < CHUNKS; i++) {
+		if (p_section->free_map[i] > 1) {
+			return false;
+		}
+		free += p_section->free_map[i];
+	}
+	return free == p_section->free_chunks;
+}
+
+} // namespace
+
+// Gives the pages of the free chunks back to the system; Mono clears a chunk before it uses it again, and the system hands out a clear
+// page for it then. p_newest lies in the newest section (an array that takes a whole one, made right before), from which the list goes on
+// to all older ones. Returns the bytes given back, 0 when the memory does not look like the above.
+extern "C" __attribute__((visibility("default"), used)) int64_t godot_mono_release_free_chunks(void *p_newest) {
+	if (mono_stop_world == nullptr || mono_restart_world == nullptr || p_newest == nullptr) {
+		return 0;
+	}
+	const uintptr_t page = sysconf(_SC_PAGESIZE);
+	int64_t released = 0;
+	void *stackdata = nullptr;
+	void *cookie = mono_threads_enter_gc_unsafe_region(&stackdata); // a thread in engine code can't stop the others
+	mono_stop_world(0); // takes the collector's lock too: nobody allocates or collects
+	LargeSection *section = (LargeSection *)((uintptr_t)p_newest & ~(SECTION_SIZE - 1));
+	for (; section != nullptr && is_large_section(section); section = section->next) {
+		for (int i = 1; i < CHUNKS;) {
+			if (section->free_map[i] == 0) {
+				i++;
+				continue;
+			}
+			int end = i + 1;
+			while (end < CHUNKS && section->free_map[end] != 0) {
+				end++;
+			}
+			// The run is one or more entries of the lists of free chunks: the head of each stays
+			while (i < end) {
+				const uintptr_t at = (uintptr_t)section + i * CHUNK_SIZE;
+				const size_t size = ((const FreeRun *)at)->size;
+				if (size == 0 || size % CHUNK_SIZE != 0 || size > (end - i) * CHUNK_SIZE) {
+					i = end;
+					break;
+				}
+				const uintptr_t from = (at + sizeof(FreeRun) + page - 1) & ~(page - 1);
+				const uintptr_t to = (at + size) & ~(page - 1);
+				if (to > from && madvise((void *)from, to - from, MADV_DONTNEED) == 0) {
+					released += to - from;
+				}
+				i += size / CHUNK_SIZE;
+			}
+		}
+	}
+	mono_restart_world(0);
+	mono_threads_exit_gc_unsafe_region(cookie, &stackdata);
+	return released;
+}
+#endif
 
 namespace MonoBind {
 
