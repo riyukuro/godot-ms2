@@ -249,7 +249,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 		RD::AttachmentFormat af;
 		af.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 		af.samples = msaa ? p_render_buffers->get_texture_samples() : RD::TEXTURE_SAMPLES_1;
-		af.usage_flags = RenderSceneBuffersRD::get_color_usage_bits(false, msaa, p_render_buffers->get_can_be_storage());
+		af.usage_flags = msaa ? RenderSceneBuffersRD::get_color_usage_bits(false, true, p_render_buffers->get_can_be_storage()) : RenderSceneBuffersRD::get_display_color_usage_bits();
 		Vector<RD::AttachmentFormat> attachments;
 		attachments.push_back(af);
 		RendererRD::CopyEffects *copy = RendererRD::CopyEffects::get_singleton();
@@ -307,7 +307,10 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_alpha_saturate
 	ERR_FAIL_NULL_V(render_buffers, RID());
 	const bool msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
 	if (!render_buffers->has_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE)) {
-		render_buffers->create_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE, RD::DATA_FORMAT_R8G8B8A8_UNORM, RenderSceneBuffersRD::get_color_usage_bits(msaa, false, render_buffers->get_can_be_storage()));
+		// Without MSAA the usage of a color buffer with display colors: it is part of the framebuffer format, and the pipelines
+		// compiled ahead for 8-bit colors (_get_color_framebuffer_format_for_pipeline) are the same for both that way.
+		const uint32_t usage_bits = msaa ? RenderSceneBuffersRD::get_color_usage_bits(true, false, render_buffers->get_can_be_storage()) : RenderSceneBuffersRD::get_display_color_usage_bits();
+		render_buffers->create_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage_bits);
 		if (msaa) {
 			render_buffers->create_texture(RB_SCOPE_ALPHA_SATURATE, RB_TEX_ALPHA_SATURATE_MSAA, RD::DATA_FORMAT_R8G8B8A8_UNORM, RenderSceneBuffersRD::get_color_usage_bits(false, true, render_buffers->get_can_be_storage()), render_buffers->get_texture_samples());
 		}
