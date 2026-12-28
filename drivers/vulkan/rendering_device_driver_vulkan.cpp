@@ -3466,7 +3466,21 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			signal_semaphores.push_back(semaphore);
 		}
 
-		VkSubmitInfo submit_info = {};
+		VkSubmitInfo submit_infos[2] = {};
+		uint32_t submit_count = 0;
+		if (command_queue->held_command_buffer != VK_NULL_HANDLE) {
+			VkSubmitInfo &held_info = submit_infos[submit_count++];
+			held_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+			held_info.waitSemaphoreCount = command_queue->held_wait_semaphores.size();
+			held_info.pWaitSemaphores = command_queue->held_wait_semaphores.ptr();
+			held_info.pWaitDstStageMask = command_queue->held_wait_stages.ptr();
+			held_info.commandBufferCount = 1;
+			held_info.pCommandBuffers = &command_queue->held_command_buffer;
+			held_info.signalSemaphoreCount = 1;
+			held_info.pSignalSemaphores = &command_queue->held_signal_semaphore;
+		}
+
+		VkSubmitInfo &submit_info = submit_infos[submit_count++];
 		submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 		submit_info.waitSemaphoreCount = wait_semaphores.size();
 		submit_info.pWaitSemaphores = wait_semaphores.ptr();
@@ -3477,8 +3491,9 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		submit_info.pSignalSemaphores = signal_semaphores.ptr();
 
 		device_queue.submit_mutex.lock();
-		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
+		err = vkQueueSubmit(device_queue.queue, submit_count, submit_infos, vk_fence);
 		device_queue.submit_mutex.unlock();
+		command_queue->held_command_buffer = VK_NULL_HANDLE;
 
 		if (err == VK_ERROR_DEVICE_LOST) {
 			print_lost_device_info();
@@ -3584,6 +3599,21 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 	}
 
 	return OK;
+}
+
+bool RenderingDeviceDriverVulkan::command_queue_execute_with_next(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, CommandBufferID p_cmd_buffer, SemaphoreID p_cmd_semaphore) {
+	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
+	ERR_FAIL_COND_V(command_queue->held_command_buffer != VK_NULL_HANDLE, false);
+
+	command_queue->held_wait_semaphores.clear();
+	command_queue->held_wait_stages.clear();
+	for (uint32_t i = 0; i < p_wait_semaphores.size(); i++) {
+		command_queue->held_wait_semaphores.push_back(VkSemaphore(p_wait_semaphores[i].id));
+		command_queue->held_wait_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+	}
+	command_queue->held_command_buffer = ((const CommandBufferInfo *)(p_cmd_buffer.id))->vk_command_buffer;
+	command_queue->held_signal_semaphore = VkSemaphore(p_cmd_semaphore.id);
+	return true;
 }
 
 void RenderingDeviceDriverVulkan::command_queue_free(CommandQueueID p_cmd_queue) {

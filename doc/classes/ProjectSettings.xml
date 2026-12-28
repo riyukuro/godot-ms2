@@ -3574,6 +3574,15 @@
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>
+		<member name="rendering/rendering_device/vsync/frame_submission" type="int" setter="" getter="" default="0">
+			How the commands of a frame are handed to the graphics driver.
+			- [b]Separate Submits[/b] ([code]0[/code]): The drawing and the copy to the window are two command buffers with a submission each.
+			- [b]Single Command Buffer[/b] ([code]1[/code]): One command buffer and one submission.
+			- [b]Single Submit[/b] ([code]2[/code]): Two command buffers in one submission. With Vulkan the drawing does not wait for the window's next image then, only the copy does. With other drivers, and with more than one window, this is the same as [code]0[/code].
+			Some drivers stall for a moment each time a fixed number of submissions was made, so fewer of them per frame can give steadier frame times.
+			The environment variable [code]GODOT_FRAME_SUBMISSION[/code] overrides this setting.
+			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
+		</member>
 		<member name="rendering/rendering_device/vsync/swapchain_image_count" type="int" setter="" getter="" default="3">
 			The number of images the swapchain will consist of (back buffers + front buffer).
 			[code]2[/code] corresponds to double-buffering and [code]3[/code] to triple-buffering.

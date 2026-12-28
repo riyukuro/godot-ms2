@@ -440,6 +440,10 @@ public:
 
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) = 0;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) = 0;
+	// Hands over a command buffer that goes to the device in the same call as the next command_queue_execute_and_present() of this queue
+	// that has command buffers, before those. What that one has to wait for (the images of the swap chains too) does not hold this one up.
+	// Returns false, with nothing done, when the driver has no such thing.
+	virtual bool command_queue_execute_with_next(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, CommandBufferID p_cmd_buffer, SemaphoreID p_cmd_semaphore) { return false; }
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) = 0;
 
 	// ----- POOL -----

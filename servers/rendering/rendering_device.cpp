@@ -6130,7 +6130,7 @@ RenderingDevice::DrawListID RenderingDevice::draw_list_begin_for_screen(DisplayS
 	clear_value.color = p_clear_color;
 
 	RDD::RenderPassID render_pass = driver->swap_chain_get_render_pass(sc_it->value);
-	draw_graph.add_draw_list_begin(render_pass, fb_it->value, viewport, RDG::ATTACHMENT_OPERATION_CLEAR, clear_value, RDD::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, RDD::BreadcrumbMarker::BLIT_PASS, split_swapchain_into_its_own_cmd_buffer);
+	draw_graph.add_draw_list_begin(render_pass, fb_it->value, viewport, RDG::ATTACHMENT_OPERATION_CLEAR, clear_value, RDD::PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, RDD::BreadcrumbMarker::BLIT_PASS, frame_submission != FRAME_SUBMISSION_SINGLE_CMD_BUFFER);
 
 	draw_graph.add_draw_list_set_viewport(viewport);
 	draw_graph.add_draw_list_set_scissor(viewport);
@@ -8889,6 +8889,10 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 	thread_local LocalVector<RDD::SemaphoreID> wait_semaphores;
 	wait_semaphores = frames[frame].semaphores_to_wait_on;
 
+	// Only when the second and last command buffer is known to be the one that draws to the one swap chain: that is the one that waits
+	// for the image then.
+	const bool single_submit = frame_submission == FRAME_SUBMISSION_SINGLE_SUBMIT && command_buffer_count == 2 && p_present_swap_chain && frames[frame].swap_chains_to_present.size() == 1;
+
 	for (uint32_t i = 0; i < command_buffer_count; i++) {
 		RDD::CommandBufferID command_buffer;
 		RDD::SemaphoreID signal_semaphore;
@@ -8913,9 +8917,12 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 			// Semaphores always need to be signaled if it's not the last command buffer.
 		}
 
-		driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
-				signal_semaphore ? signal_semaphore : VectorView<RDD::SemaphoreID>(), signal_fence,
-				swap_chains);
+		const bool goes_with_next = single_submit && i == 0 && driver->command_queue_execute_with_next(main_queue, wait_semaphores, command_buffer, signal_semaphore);
+		if (!goes_with_next) {
+			driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
+					signal_semaphore ? signal_semaphore : VectorView<RDD::SemaphoreID>(), signal_fence,
+					swap_chains);
+		}
 
 		// Make the next command buffer wait on the semaphore signaled by this one.
 		wait_semaphores.resize(1);
@@ -9107,6 +9114,19 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	uint32_t frame_count = 1;
 	if (main_surface != 0) {
 		frame_count = MAX(2U, uint32_t(GLOBAL_GET("rendering/rendering_device/vsync/frame_queue_size")));
+	}
+
+	if (is_main_instance) {
+		int64_t submission = GLOBAL_GET("rendering/rendering_device/vsync/frame_submission");
+		const String submission_override = OS::get_singleton()->get_environment("GODOT_FRAME_SUBMISSION");
+		if (!submission_override.is_empty()) {
+			submission = submission_override.to_int();
+		}
+		ERR_FAIL_INDEX_V_MSG(submission, FRAME_SUBMISSION_MAX, ERR_INVALID_PARAMETER, "The frame submission has to be 0, 1 or 2.");
+		frame_submission = FrameSubmission(submission);
+		if (frame_submission != FRAME_SUBMISSION_SEPARATE_SUBMITS) {
+			print_line(vformat("Frame submission: %s.", frame_submission == FRAME_SUBMISSION_SINGLE_SUBMIT ? "single submit" : "single command buffer"));
+		}
 	}
 
 	frame = 0;

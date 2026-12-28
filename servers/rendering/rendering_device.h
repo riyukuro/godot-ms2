@@ -201,10 +201,17 @@ private:
 	void update_perf_report();
 	// Flag for batching descriptor sets.
 	bool descriptor_set_batching = true;
-	// When true, the final draw call that copies our offscreen result into the Swapchain is put into its
-	// own cmd buffer, so that the whole rendering can start early instead of having to wait for the
-	// swapchain semaphore to be signaled (which causes bubbles).
-	bool split_swapchain_into_its_own_cmd_buffer = true;
+	// How a frame goes to the graphics card. The final draw call that copies our offscreen result into the Swapchain can have
+	// its own cmd buffer, so that the whole rendering can start early instead of having to wait for the swapchain semaphore
+	// to be signaled (which causes bubbles). The driver decides which cmd buffer waits: with SEPARATE_SUBMITS that is Vulkan's
+	// first one, because the image is acquired before either is submitted, so only SINGLE_SUBMIT really starts early there.
+	enum FrameSubmission {
+		FRAME_SUBMISSION_SEPARATE_SUBMITS, // Two cmd buffers, each with a submit call of its own.
+		FRAME_SUBMISSION_SINGLE_CMD_BUFFER, // One cmd buffer, one submit call.
+		FRAME_SUBMISSION_SINGLE_SUBMIT, // Two cmd buffers in one submit call, only the last waits for the swapchain.
+		FRAME_SUBMISSION_MAX
+	};
+	FrameSubmission frame_submission = FRAME_SUBMISSION_SEPARATE_SUBMITS;
 	uint32_t gpu_copy_count = 0;
 	uint32_t direct_copy_count = 0;
 	uint32_t copy_bytes_count = 0;
