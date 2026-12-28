@@ -473,6 +473,7 @@ private:
 	bool _swap_chain_left_to_host(SwapChain *p_swap_chain);
 #ifdef WINDOWS_ENABLED
 	bool _swap_chain_exclusive_info(SwapChain *p_swap_chain, VkSurfaceCapabilitiesKHR &r_capabilities, VkSurfaceFullScreenExclusiveInfoEXT &r_info, VkSurfaceFullScreenExclusiveWin32InfoEXT &r_monitor_info);
+	bool _swap_chain_shared_info(SwapChain *p_swap_chain, VkSurfaceCapabilitiesKHR &r_capabilities, VkSurfaceFullScreenExclusiveInfoEXT &r_info);
 #endif
 
 public:
