@@ -32,7 +32,11 @@
 
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
+#include "core/os/semaphore.h"
+#include "core/os/thread.h"
 #include "core/string/ustring.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
 
 #include <cstdarg>
@@ -118,10 +122,27 @@ class RotatedFileLogger : public Logger {
 
 	Ref<FileAccess> file;
 
+	// Lines wait here until they are written, so that a print never waits for the disk.
+	// `log_mutex` guards `pending`; `file_mutex` guards `writing` and the file, and is taken first.
+	LocalVector<uint8_t> pending;
+	LocalVector<uint8_t> writing;
+	Mutex file_mutex;
+#ifdef THREADS_ENABLED
+	Thread writer;
+	Semaphore writer_wake;
+	SafeFlag writer_woken;
+	SafeFlag writer_exit;
+	static void _writer_thread(void *p_self);
+#endif
+
+	void store_locked(const char *p_buf, int p_len);
+	void write_pending();
+	void wake_writer();
+
 	void clear_old_backups();
 	void rotate_file();
-	void write_formatted_locked(const char *p_buf, int p_len, bool p_flush, bool p_stamp_if_line_start);
-	void write_vformatted_locked(const char *p_format, va_list p_list, bool p_flush, bool p_stamp_if_line_start) _PRINTF_FORMAT_ATTRIBUTE_2_0;
+	void write_formatted_locked(const char *p_buf, int p_len, bool p_stamp_if_line_start);
+	void write_vformatted_locked(const char *p_format, va_list p_list, bool p_stamp_if_line_start) _PRINTF_FORMAT_ATTRIBUTE_2_0;
 	void logf_stamped_locked(const char *p_format, ...) _PRINTF_FORMAT_ATTRIBUTE_2_3;
 	void logf_continuation_locked(const char *p_format, ...) _PRINTF_FORMAT_ATTRIBUTE_2_3;
 
@@ -129,6 +150,7 @@ class RotatedFileLogger : public Logger {
 
 public:
 	explicit RotatedFileLogger(const String &p_base_path, int p_max_files = 10, bool p_timestamp_lines = false);
+	virtual ~RotatedFileLogger();
 
 	virtual void logv(const char *p_format, va_list p_list, bool p_err) override _PRINTF_FORMAT_ATTRIBUTE_2_0;
 	virtual void log_error(const char *p_function, const char *p_file, int p_line, const char *p_code, const char *p_rationale, bool p_editor_notify = false, ErrorType p_type = ERR_ERROR, const Vector<Ref<ScriptBacktrace>> &p_script_backtraces = {}) override;

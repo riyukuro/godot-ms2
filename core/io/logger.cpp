@@ -250,9 +250,75 @@ RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files,
 	strip_ansi_regex.instantiate();
 	strip_ansi_regex->detach_from_objectdb(); // Note: This RegEx instance will exist longer than ObjectDB, therefore can't be registered in ObjectDB.
 	strip_ansi_regex->compile("\u001b\\[((?:\\d|;)*)([a-zA-Z])");
+
+#ifdef THREADS_ENABLED
+	if (file.is_valid()) {
+		writer.start(_writer_thread, this);
+	}
+#endif
 }
 
-void RotatedFileLogger::write_formatted_locked(const char *p_buf, int p_len, bool p_flush, bool p_stamp_if_line_start) {
+RotatedFileLogger::~RotatedFileLogger() {
+#ifdef THREADS_ENABLED
+	if (writer.is_started()) {
+		writer_exit.set();
+		writer_wake.post();
+		writer.wait_to_finish();
+	}
+#endif
+	write_pending();
+}
+
+#ifdef THREADS_ENABLED
+void RotatedFileLogger::_writer_thread(void *p_self) {
+	Thread::set_name("Log writer");
+	ReentrancyGuard guard(rotated_logger_in_write); // A failing write must not log into this file.
+	RotatedFileLogger *self = static_cast<RotatedFileLogger *>(p_self);
+	while (true) {
+		self->writer_wake.wait();
+		if (self->writer_exit.is_set()) {
+			return; // The destructor writes what is left.
+		}
+		self->writer_woken.clear(); // Before the lines are taken: a later line wakes the thread again.
+		self->write_pending();
+	}
+}
+#endif
+
+void RotatedFileLogger::wake_writer() {
+#ifdef THREADS_ENABLED
+	if (writer.is_started()) {
+		if (writer_woken.set_if_clear()) {
+			writer_wake.post();
+		}
+		return;
+	}
+#endif
+	write_pending();
+}
+
+// Writes and flushes all lines stored so far. Must not be called with `log_mutex` held.
+void RotatedFileLogger::write_pending() {
+	MutexLock file_lock(file_mutex);
+	{
+		MutexLock lock(log_mutex);
+		SWAP(pending, writing);
+	}
+	if (writing.is_empty() || file.is_null()) {
+		return;
+	}
+	file->store_buffer(writing.ptr(), writing.size());
+	file->flush();
+	writing.clear(); // Keeps its memory for the next lines.
+}
+
+void RotatedFileLogger::store_locked(const char *p_buf, int p_len) {
+	const uint32_t from = pending.size();
+	pending.resize_uninitialized(from + p_len);
+	memcpy(pending.ptr() + from, p_buf, p_len);
+}
+
+void RotatedFileLogger::write_formatted_locked(const char *p_buf, int p_len, bool p_stamp_if_line_start) {
 	if (p_len <= 0 || file.is_null()) {
 		return;
 	}
@@ -267,14 +333,14 @@ void RotatedFileLogger::write_formatted_locked(const char *p_buf, int p_len, boo
 			lead++;
 		}
 		if (lead > 0) {
-			file->store_buffer(reinterpret_cast<const uint8_t *>(payload), lead);
+			store_locked(payload, lead);
 			payload += lead;
 			payload_len -= lead;
 		}
 		if (payload_len > 0) {
 			char ts_buf[32];
 			const int ts_len = format_local_timestamp(ts_buf);
-			file->store_buffer(reinterpret_cast<const uint8_t *>(ts_buf), ts_len);
+			store_locked(ts_buf, ts_len);
 		}
 	}
 
@@ -283,22 +349,17 @@ void RotatedFileLogger::write_formatted_locked(const char *p_buf, int p_len, boo
 		// before writing to file, as text editors cannot display those
 		// correctly. Skip regex/String allocation when no ESC byte is present.
 		if (memchr(payload, '\x1b', payload_len) != nullptr) {
-			file->store_string(strip_ansi_regex->sub(String::utf8(payload, payload_len), "", true));
+			const CharString plain = strip_ansi_regex->sub(String::utf8(payload, payload_len), "", true).utf8();
+			store_locked(plain.get_data(), plain.length());
 		} else {
-			file->store_buffer(reinterpret_cast<const uint8_t *>(payload), payload_len);
+			store_locked(payload, payload_len);
 		}
 	}
 
 	at_line_start = (p_buf[p_len - 1] == '\n');
-
-	if (p_flush) {
-		// Don't always flush when printing stdout to avoid performance
-		// issues when `print()` is spammed in release builds.
-		file->flush();
-	}
 }
 
-void RotatedFileLogger::write_vformatted_locked(const char *p_format, va_list p_list, bool p_flush, bool p_stamp_if_line_start) {
+void RotatedFileLogger::write_vformatted_locked(const char *p_format, va_list p_list, bool p_stamp_if_line_start) {
 	const int static_buf_size = 512;
 	char static_buf[static_buf_size];
 	char *buf = static_buf;
@@ -312,7 +373,7 @@ void RotatedFileLogger::write_vformatted_locked(const char *p_format, va_list p_
 	va_end(list_copy);
 
 	if (len > 0) {
-		write_formatted_locked(buf, len, p_flush, p_stamp_if_line_start);
+		write_formatted_locked(buf, len, p_stamp_if_line_start);
 	}
 
 	if (len >= static_buf_size) {
@@ -323,14 +384,14 @@ void RotatedFileLogger::write_vformatted_locked(const char *p_format, va_list p_
 void RotatedFileLogger::logf_stamped_locked(const char *p_format, ...) {
 	va_list argp;
 	va_start(argp, p_format);
-	write_vformatted_locked(p_format, argp, false, true);
+	write_vformatted_locked(p_format, argp, true);
 	va_end(argp);
 }
 
 void RotatedFileLogger::logf_continuation_locked(const char *p_format, ...) {
 	va_list argp;
 	va_start(argp, p_format);
-	write_vformatted_locked(p_format, argp, false, false);
+	write_vformatted_locked(p_format, argp, false);
 	va_end(argp);
 }
 
@@ -340,8 +401,17 @@ void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
 	}
 
 	ReentrancyGuard guard(rotated_logger_in_write);
-	MutexLock lock(log_mutex);
-	write_vformatted_locked(p_format, p_list, p_err || _flush_stdout_on_print, true);
+	bool many = false;
+	{
+		MutexLock lock(log_mutex);
+		write_vformatted_locked(p_format, p_list, true);
+		many = pending.size() >= 4096;
+	}
+	if (p_err) {
+		write_pending(); // A crash may follow: the lines are in the file when this returns.
+	} else if (_flush_stdout_on_print || many) {
+		wake_writer();
+	}
 }
 
 void RotatedFileLogger::log_error(const char *p_function, const char *p_file, int p_line, const char *p_code, const char *p_rationale, bool p_editor_notify, ErrorType p_type, const Vector<Ref<ScriptBacktrace>> &p_script_backtraces) {
@@ -350,27 +420,29 @@ void RotatedFileLogger::log_error(const char *p_function, const char *p_file, in
 	}
 
 	ReentrancyGuard guard(rotated_logger_in_write);
-	MutexLock lock(log_mutex);
+	{
+		MutexLock lock(log_mutex);
 
-	if (!at_line_start) {
-		file->store_8('\n');
-		at_line_start = true;
-	}
+		if (!at_line_start) {
+			store_locked("\n", 1);
+			at_line_start = true;
+		}
 
-	const char *err_type = error_type_string(p_type);
-	const char *err_details = (p_rationale && *p_rationale) ? p_rationale : (p_code ? p_code : "");
+		const char *err_type = error_type_string(p_type);
+		const char *err_details = (p_rationale && *p_rationale) ? p_rationale : (p_code ? p_code : "");
 
-	logf_stamped_locked("%s: %s\n", err_type, err_details);
-	logf_continuation_locked("   at: %s (%s:%i)\n", p_function ? p_function : "", p_file ? p_file : "", p_line);
+		logf_stamped_locked("%s: %s\n", err_type, err_details);
+		logf_continuation_locked("   at: %s (%s:%i)\n", p_function ? p_function : "", p_file ? p_file : "", p_line);
 
-	for (const Ref<ScriptBacktrace> &backtrace : p_script_backtraces) {
-		if (!backtrace->is_empty()) {
-			const CharString bt_utf8 = backtrace->format(3).utf8();
-			logf_continuation_locked("%s\n", bt_utf8.get_data());
+		for (const Ref<ScriptBacktrace> &backtrace : p_script_backtraces) {
+			if (!backtrace->is_empty()) {
+				const CharString bt_utf8 = backtrace->format(3).utf8();
+				logf_continuation_locked("%s\n", bt_utf8.get_data());
+			}
 		}
 	}
 
-	file->flush();
+	write_pending(); // A crash may follow: the lines are in the file when this returns.
 }
 
 void StdLogger::logv(const char *p_format, va_list p_list, bool p_err) {
