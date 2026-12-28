@@ -60,6 +60,8 @@
 #ifndef TOOLS_ENABLED
 #ifdef ANDROID_ENABLED
 #include "../thirdparty/mono_delegates.h"
+
+#include "platform/android/file_access_android.h"
 #endif
 #endif
 
@@ -563,14 +565,24 @@ MonoAssembly *load_assembly_from_pck(MonoAssemblyName *p_assembly_name, char **p
 		return nullptr;
 	}
 
-	Vector<uint8_t> data = FileAccess::get_file_as_bytes(path);
-	ERR_FAIL_COND_V_MSG(data.is_empty(), nullptr, ".NET: Could not read assembly in '" + path + "'.");
+	// Mapped from the APK when it is stored uncompressed there: the system can drop such pages and read them again, the
+	// copies of all assemblies on the heap it cannot.
+	Vector<uint8_t> copied;
+	uint64_t length = 0;
+	const uint8_t *data = FileAccessAndroid::map_asset(path, length);
+	const bool mapped = data != nullptr;
+	if (!mapped) {
+		copied = FileAccess::get_file_as_bytes(path);
+		data = copied.ptr();
+		length = copied.size();
+	}
+	ERR_FAIL_COND_V_MSG(length == 0, nullptr, ".NET: Could not read assembly in '" + path + "'.");
 
 	MonoImageOpenStatus status = MONO_IMAGE_OK;
 
 	MonoImage *image = mono_image_open_from_data_with_name(
-			reinterpret_cast<char *>(data.ptrw()), data.size(),
-			/*need_copy*/ true,
+			reinterpret_cast<char *>(const_cast<uint8_t *>(data)), length,
+			/*need_copy*/ !mapped,
 			&status,
 			ref_only,
 			assembly_name.utf8().get_data());

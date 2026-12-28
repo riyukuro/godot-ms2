@@ -35,6 +35,7 @@
 #include "core/string/print_string.h"
 
 #include <android/asset_manager_jni.h>
+#include <unistd.h>
 
 AAssetManager *FileAccessAndroid::asset_manager = nullptr;
 jobject FileAccessAndroid::j_asset_manager = nullptr;
@@ -69,6 +70,30 @@ Error FileAccessAndroid::open_internal(const String &p_path, int p_mode_flags) {
 	eof = false;
 
 	return OK;
+}
+
+const uint8_t *FileAccessAndroid::map_asset(const String &p_path, uint64_t &r_length) {
+	const String path = p_path.simplify_path().trim_prefix("res://");
+	AAsset *mapped = AAssetManager_open(asset_manager, path.utf8().get_data(), AASSET_MODE_BUFFER);
+	if (!mapped) {
+		return nullptr;
+	}
+	// Only an uncompressed asset has a place in the APK. The buffer of a compressed one would be a copy on the heap.
+	off64_t start = 0;
+	off64_t length = 0;
+	const int fd = AAsset_openFileDescriptor64(mapped, &start, &length);
+	const void *data = nullptr;
+	if (fd >= 0) {
+		::close(fd);
+		data = AAsset_getBuffer(mapped);
+	}
+	if (!data) {
+		AAsset_close(mapped);
+		return nullptr;
+	}
+	// The asset stays open: closing it would unmap the data.
+	r_length = length;
+	return static_cast<const uint8_t *>(data);
 }
 
 void FileAccessAndroid::_close() {

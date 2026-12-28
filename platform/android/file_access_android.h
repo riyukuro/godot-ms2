@@ -90,6 +90,8 @@ public:
 	virtual void close() override;
 
 	static void setup(jobject p_asset_manager);
+	// The bytes of an asset stored uncompressed, mapped from the APK for as long as the app runs. Null for a compressed one.
+	static const uint8_t *map_asset(const String &p_path, uint64_t &r_length);
 
 	static void terminate();
 

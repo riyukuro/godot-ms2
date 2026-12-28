@@ -657,6 +657,7 @@ bool EditorExportPlatformAndroid::_should_compress_asset(const String &p_path, c
 		".ctex", // Compressed textures are usually already compressed
 		".stex", // Streamable textures are already compressed
 		".pck", // Pack.
+		".dll", // .NET assemblies: mapped at runtime instead of copied to the heap.
 		// Trailer for easier processing
 		nullptr
 	};
