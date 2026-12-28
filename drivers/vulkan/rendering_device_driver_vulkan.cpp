@@ -5695,6 +5695,9 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 			WARN_PRINT("vkCreatePipelinecache failed with error " + itos(err) + ".");
 			return false;
 		}
+
+		// The driver has its own copy now.
+		pipelines_cache.buffer = pipelines_cache.buffer.slice(0, sizeof(PipelineCacheHeader));
 	}
 
 	return true;
@@ -5741,7 +5744,10 @@ Vector<uint8_t> RenderingDeviceDriverVulkan::pipeline_cache_serialize() {
 	header->data_size = pipelines_cache.current_size;
 	header->data_hash = hash_murmur3_buffer(pipelines_cache.buffer.ptr() + sizeof(PipelineCacheHeader), pipelines_cache.current_size);
 
-	return pipelines_cache.buffer;
+	// Only the header is kept for the next time: the data is a second copy of the driver's own cache, tens of megabytes.
+	Vector<uint8_t> data = pipelines_cache.buffer;
+	pipelines_cache.buffer = data.slice(0, sizeof(PipelineCacheHeader));
+	return data;
 }
 
 /*******************/
