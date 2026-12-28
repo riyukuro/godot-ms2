@@ -655,6 +655,7 @@ void ShaderRD::_load_variant_from_cache(uint32_t p_variant, CompileData p_data) 
 		_compile_variant(p_variant, p_data);
 	} else {
 		p_data.version->variants.write[variant] = shader;
+		p_data.version->variant_data.write[variant].clear(); // Still in the cache file, and never read again.
 		RD::get_singleton()->set_resource_name(shader, name + ":" + itos(variant));
 	}
 }
@@ -812,9 +813,15 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 	}
 #if ENABLE_SHADER_CACHE
 	else if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
+		// When only some variants of the cached file failed to load, the bytes of the others are gone. They are stored as empty then,
+		// which makes the next load compile the group and store all of it.
 		_save_to_cache(p_version, p_group);
 	}
 #endif
+
+	for (uint32_t i = 0; i < group_to_variant_map[p_group].size(); i++) {
+		p_version->variant_data.write[group_to_variant_map[p_group][i]].clear();
+	}
 
 	p_version->valid = true;
 }
