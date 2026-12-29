@@ -32,6 +32,13 @@
 
 #include "godot_collision_solver_3d.h"
 
+int GodotAreaPair3D::get_setup_cost() const {
+	if (!area->collides_with(body)) {
+		return SETUP_COST_CHECK;
+	}
+	return GodotCollisionSolver3D::is_simple_pair(body->get_shape(body_shape), area->get_shape(area_shape)) ? SETUP_COST_SHAPES : SETUP_COST_UNBOUNDED;
+}
+
 bool GodotAreaPair3D::setup(real_t p_step) {
 	bool result = false;
 	if (area->collides_with(body) && GodotCollisionSolver3D::solve_static(body->get_shape(body_shape), body->get_transform() * body->get_shape_transform(body_shape), area->get_shape(area_shape), area->get_transform() * area->get_shape_transform(area_shape), nullptr, this)) {
@@ -119,6 +126,13 @@ GodotAreaPair3D::~GodotAreaPair3D() {
 }
 
 ////////////////////////////////////////////////////
+
+int GodotArea2Pair3D::get_setup_cost() const {
+	if (!area_a->collides_with(area_b) && !area_b->collides_with(area_a)) {
+		return SETUP_COST_CHECK;
+	}
+	return GodotCollisionSolver3D::is_simple_pair(area_a->get_shape(shape_a), area_b->get_shape(shape_b)) ? SETUP_COST_SHAPES : SETUP_COST_UNBOUNDED;
+}
 
 bool GodotArea2Pair3D::setup(real_t p_step) {
 	bool result_a = area_a->collides_with(area_b);

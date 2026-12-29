@@ -46,6 +46,7 @@ class GodotAreaPair3D : public GodotConstraint3D {
 	bool body_has_attached_area = false;
 
 public:
+	virtual int get_setup_cost() const override;
 	virtual bool setup(real_t p_step) override;
 	virtual bool pre_solve(real_t p_step) override;
 	virtual void solve(real_t p_step) override;
@@ -67,6 +68,7 @@ class GodotArea2Pair3D : public GodotConstraint3D {
 	bool area_b_monitorable;
 
 public:
+	virtual int get_setup_cost() const override;
 	virtual bool setup(real_t p_step) override;
 	virtual bool pre_solve(real_t p_step) override;
 	virtual void solve(real_t p_step) override;

@@ -41,6 +41,11 @@
 #define ISLAND_SIZE_RESERVE 512
 #define CONSTRAINT_COUNT_RESERVE 1024
 
+// Up to here the step does the work itself: 8 pairs of simple shapes or 256 pairs with nothing to test, and 8 pairs with 4
+// contacts each in 16 iterations. Waking the thread pool and waiting for it takes as long or longer.
+#define SHORT_SETUP_COST (8 * GodotConstraint3D::SETUP_COST_SHAPES)
+#define SHORT_SOLVE_COST (8 * 4 * 16)
+
 void GodotStep3D::_populate_island(GodotBody3D *p_body, LocalVector<GodotBody3D *> &p_body_island, LocalVector<GodotConstraint3D *> &p_constraint_island) {
 	p_body->set_island_step(_step);
 
@@ -110,6 +115,43 @@ void GodotStep3D::_populate_island_soft_body(GodotSoftBody3D *p_soft_body, Local
 			_populate_island(body, p_body_island, p_constraint_island);
 		}
 	}
+}
+
+bool GodotStep3D::_is_setup_short() const {
+	// A single one is not ready sooner on another thread, whatever it takes: the step waits for it.
+	if (all_constraints.size() <= 1) {
+		return true;
+	}
+	int cost = 0;
+	for (const GodotConstraint3D *constraint : all_constraints) {
+		cost += constraint->get_setup_cost();
+		if (cost > SHORT_SETUP_COST) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool GodotStep3D::_is_solve_short(uint32_t p_island_count) const {
+	// An island is solved by one thread. With only one that has anything to solve no other thread can help.
+	uint32_t used_islands = 0;
+	int64_t cost = 0;
+	for (uint32_t island_index = 0; island_index < p_island_count; ++island_index) {
+		const LocalVector<GodotConstraint3D *> &constraint_island = constraint_islands[island_index];
+		if (constraint_island.is_empty()) {
+			continue;
+		}
+		++used_islands;
+		for (uint32_t constraint_index = 0; constraint_index < constraint_island.size() && cost <= SHORT_SOLVE_COST; ++constraint_index) {
+			const GodotConstraint3D *constraint = constraint_island[constraint_index];
+			// All iterations are done again for each level of priority.
+			cost += (int64_t)constraint->get_solve_cost() * iterations * MAX(1, constraint->get_priority());
+		}
+		if (used_islands > 1 && cost > SHORT_SOLVE_COST) {
+			return false;
+		}
+	}
+	return true;
 }
 
 void GodotStep3D::_setup_constraint(uint32_t p_constraint_index, void *p_userdata) {
@@ -344,8 +386,14 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 	/* SETUP CONSTRAINTS / PROCESS COLLISIONS */
 
 	uint32_t total_constraint_count = all_constraints.size();
-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics3DConstraintSetup"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	if (_is_setup_short()) {
+		for (uint32_t constraint_index = 0; constraint_index < total_constraint_count; ++constraint_index) {
+			_setup_constraint(constraint_index);
+		}
+	} else {
+		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics3DConstraintSetup"));
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	}
 
 	{ //profile
 		profile_endtime = OS::get_singleton()->get_ticks_usec();
@@ -364,8 +412,14 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
 
 	// WARNING: `_solve_island` modifies the constraint islands for optimization purpose,
 	// their content is not reliable after these calls and shouldn't be used anymore.
-	group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics3DConstraintSolveIslands"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	if (_is_solve_short(island_count)) {
+		for (uint32_t island_index = 0; island_index < island_count; ++island_index) {
+			_solve_island(island_index);
+		}
+	} else {
+		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics3DConstraintSolveIslands"));
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	}
 
 	{ //profile
 		profile_endtime = OS::get_singleton()->get_ticks_usec();

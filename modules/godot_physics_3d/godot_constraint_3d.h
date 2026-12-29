@@ -73,6 +73,17 @@ public:
 	_FORCE_INLINE_ void disable_collisions_between_bodies(const bool p_disabled) { disabled_collisions_between_bodies = p_disabled; }
 	_FORCE_INLINE_ bool is_disabled_collisions_between_bodies() const { return disabled_collisions_between_bodies; }
 
+	// What setup() and one round of solve() take, roughly, for GodotStep3D to tell whether the work is worth waking the
+	// thread pool. Setup: SETUP_COST_CHECK when it only finds that there is nothing to test, SETUP_COST_SHAPES for a pair of
+	// simple shapes, SETUP_COST_UNBOUNDED when it can be anything. Solve: the number of contacts.
+	enum {
+		SETUP_COST_CHECK = 1,
+		SETUP_COST_SHAPES = 32,
+		SETUP_COST_UNBOUNDED = 1 << 16,
+	};
+	virtual int get_setup_cost() const { return SETUP_COST_UNBOUNDED; }
+	virtual int get_solve_cost() const { return 4; }
+
 	virtual bool setup(real_t p_step) = 0;
 	virtual bool pre_solve(real_t p_step) = 0;
 	virtual void solve(real_t p_step) = 0;

@@ -49,6 +49,12 @@ private:
 	static bool solve_distance_world_boundary(const GodotShape3D *p_shape_A, const Transform3D &p_transform_A, const GodotShape3D *p_shape_B, const Transform3D &p_transform_B, Vector3 &r_point_A, Vector3 &r_point_B);
 
 public:
+	// Both shapes are simple ones: solve_static() takes a few microseconds, whatever their size. A convex polygon can have
+	// any number of faces, a mesh, a height map or a soft body any number of parts to test.
+	static bool is_simple_pair(const GodotShape3D *p_shape_A, const GodotShape3D *p_shape_B) {
+		return p_shape_A->get_type() < PS3DE::SHAPE_CONVEX_POLYGON && p_shape_B->get_type() < PS3DE::SHAPE_CONVEX_POLYGON;
+	}
+
 	static bool solve_static(const GodotShape3D *p_shape_A, const Transform3D &p_transform_A, const GodotShape3D *p_shape_B, const Transform3D &p_transform_B, CallbackResult p_result_callback, void *p_userdata, Vector3 *r_sep_axis = nullptr, real_t p_margin_A = 0, real_t p_margin_B = 0);
 	static bool solve_distance(const GodotShape3D *p_shape_A, const Transform3D &p_transform_A, const GodotShape3D *p_shape_B, const Transform3D &p_transform_B, Vector3 &r_point_A, Vector3 &r_point_B, const AABB &p_concave_hint, Vector3 *r_sep_axis = nullptr);
 };

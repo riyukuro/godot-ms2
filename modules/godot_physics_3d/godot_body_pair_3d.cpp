@@ -260,6 +260,14 @@ real_t combine_friction(GodotBody3D *A, GodotBody3D *B) {
 	return Math::abs(MIN(A->get_friction(), B->get_friction()));
 }
 
+int GodotBodyPair3D::get_setup_cost() const {
+	// Two bodies that are not moved by contacts and do not report them: setup() returns before it looks at the shapes.
+	if (A->get_mode() <= PS3DE::BODY_MODE_KINEMATIC && B->get_mode() <= PS3DE::BODY_MODE_KINEMATIC && A->get_max_contacts_reported() == 0 && B->get_max_contacts_reported() == 0) {
+		return SETUP_COST_CHECK;
+	}
+	return GodotCollisionSolver3D::is_simple_pair(A->get_shape(shape_A), B->get_shape(shape_B)) ? SETUP_COST_SHAPES : SETUP_COST_UNBOUNDED;
+}
+
 bool GodotBodyPair3D::setup(real_t p_step) {
 	check_ccd = false;
 
