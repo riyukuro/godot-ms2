@@ -50,6 +50,14 @@ void MainFrameTime::clamp_process_step(double min_process_step, double max_proce
 
 /////////////////////////////////
 
+void MainTimerSync::DeltaSmoother::forget_estimate() {
+	const int max_fps = _max_fps;
+	const int64_t relearn_pause = _relearn_pause;
+	*this = DeltaSmoother();
+	_max_fps = max_fps;
+	_relearn_pause = relearn_pause;
+}
+
 void MainTimerSync::DeltaSmoother::made_new_estimate() {
 	_hits_above_estimated = 0;
 	_hits_at_estimated = 0;
@@ -103,12 +111,19 @@ void MainTimerSync::DeltaSmoother::update_refresh_rate_estimator(int64_t p_delta
 		// below 50 might be chugging loading stuff, or else
 		// dropping loads of frames, so the estimate will be inaccurate
 		if (fps >= 50) {
+			// Two readings in a row must agree. A frame limit that was lifted lets a few frames through at once, and a
+			// first guess above the refresh rate is only lowered by one per several seconds.
+			if (Math::abs(fps - _first_reading) > 1) {
+				_first_reading = fps;
+				return;
+			}
 			_estimated_fps = fps;
 #ifdef GODOT_DEBUG_DELTA_SMOOTHER
 			print_line("initial guess (average measured) refresh rate: " + itos(fps));
 #endif
 		} else {
 			// can't get started until above 50
+			_first_reading = 0;
 			return;
 		}
 	}
@@ -238,6 +253,16 @@ bool MainTimerSync::DeltaSmoother::fps_allows_smoothing(int64_t p_delta) {
 				} else {
 					_measurement_allows_smoothing = false;
 				}
+
+				// With vsync no frame comes faster than the screen: an estimate that stays below the FPS was made
+				// while the machine was slow, or for another screen. The pause is for a screen that follows the frames
+				// (variable refresh): its rate goes up and down, and each way up would start over.
+				_measurements_above = ratio >= 1.05 ? _measurements_above + 1 : 0;
+				if (_measurements_above >= 4 && _relearn_pause <= 0) {
+					_relearn_pause = RELEARN_PAUSE;
+					forget_estimate();
+					return true;
+				}
 			}
 		} // estimate complete
 
@@ -272,6 +297,16 @@ int64_t MainTimerSync::DeltaSmoother::smooth_delta(int64_t p_delta) {
 	if (p_delta > 1000000) {
 		return p_delta;
 	}
+
+	// A frame limit that was set, lifted or changed gives the frames another rate. The old estimate would only
+	// keep the smoothing off from here on (it is not corrected while the FPS is far from it), so start over.
+	const int max_fps = Engine::get_singleton()->get_max_fps();
+	if (max_fps != _max_fps) {
+		_max_fps = max_fps;
+		forget_estimate();
+	}
+
+	_relearn_pause = MAX(_relearn_pause - p_delta, (int64_t)0);
 
 	// keep a running guesstimate of the FPS, and turn off smoothing if
 	// conditions not close to the estimated FPS
