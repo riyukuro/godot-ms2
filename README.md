@@ -1,3 +1,27 @@
+# Godot 4.8-stable for MS2Godot
+
+This is [Godot Engine](https://github.com/godotengine/godot) 4.8-stable with the engine changes of
+[MS2Godot](https://github.com/riyukuro/MS2Godot). It is not an official Godot build, and the Godot project does not
+support it: please report problems of this fork to MS2Godot, not to Godot.
+
+- Branch `ms2-4.8` is Godot's tag `4.8-stable` with one commit per change; each commit text says what it does and why.
+- The tags name what the engine releases are built from. Ready builds are at
+  [MS2Godot's releases](https://github.com/riyukuro/MS2Godot/releases) (`engine-4.8-stable-…`).
+
+## Licence of the changes
+
+The changes in this fork are under the same MIT licence as Godot itself, see [LICENSE.txt](LICENSE.txt). MS2Godot, the
+game client that uses this engine, is a separate work under AGPL-3.0.
+
+Not all of the changes are ours:
+- The path tracing renderer comes from NVIDIA's Godot fork (NVIDIA-RTX, MIT), adapted.
+- `thirdparty/fast_noise` is by Electronic Arts (BSD 3-clause), see [COPYRIGHT.txt](COPYRIGHT.txt).
+- The fix of the render thread's shutdown is by Artarex (an open pull request of Godot); the commit names its author.
+
+Godot's own README follows.
+
+---
+
 # Godot Engine
 
 <p align="center">
