@@ -674,7 +674,8 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 		p_tasks = MAX(1u, threads.size());
 	}
 	// A task takes elements until none is left. One more than there are elements only wakes a thread for nothing.
-	p_tasks = MIN(p_tasks, p_elements);
+	// With none nobody would do the elements, and who waits for the group would never wake up.
+	p_tasks = MIN(MAX(p_tasks, 1), p_elements);
 
 	MutexLock<BinaryMutex> lock(task_mutex);
 
