@@ -245,7 +245,7 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 	// A task that may run script code must not start once the languages are going. All others can: this
 	// runlevel lasts until the pool itself ends, while the renderer is still taken down and still posts
 	// and awaits tasks, some of them with a mutex held that the awaited ones need.
-	while (runlevel == RUNLEVEL_EXIT_LANGUAGES && p_tasks[0]->callable.is_valid()) {
+	while (runlevel == RUNLEVEL_EXIT_LANGUAGES && p_count > 0 && p_tasks[0]->callable.is_valid()) {
 		control_cond_var.wait(p_lock);
 	}
 

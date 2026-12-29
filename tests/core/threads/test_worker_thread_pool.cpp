@@ -291,4 +291,17 @@ TEST_CASE("[WorkerThreadPool] Native tasks still run after the languages are gon
 	memdelete(late.pool);
 }
 
+TEST_CASE("[WorkerThreadPool] An empty group ends at once after the languages are gone") {
+	WorkerThreadPool *pool = memnew(WorkerThreadPool(false));
+	pool->init(3, 0.4);
+	pool->exit_languages_threads();
+
+	WorkerThreadPool::GroupID group = pool->add_native_group_task([](void *, uint32_t) {}, nullptr, 0, -1, true, "Late and empty");
+	CHECK_MESSAGE(pool->is_group_task_completed(group), "It has nothing to wait for.");
+	pool->wait_for_group_task_completion(group);
+
+	pool->finish();
+	memdelete(pool);
+}
+
 } // namespace TestWorkerThreadPool
