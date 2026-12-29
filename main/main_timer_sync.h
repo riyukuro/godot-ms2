@@ -48,6 +48,7 @@ class MainTimerSync {
 
 	private:
 		void forget_estimate();
+		int64_t pay_leftover(int64_t p_step);
 		void made_new_estimate();
 		void update_refresh_rate_estimator(int64_t p_delta);
 		bool fps_allows_smoothing(int64_t p_delta);
@@ -74,7 +75,8 @@ class MainTimerSync {
 		// we can estimate the fps by growing it on condition
 		// that a large proportion of frames are higher than the current estimate.
 		int32_t _estimated_fps = 0;
-		int32_t _first_reading = 0; // the rate of the reading before, while there is no estimate
+		int32_t _last_reading = 0; // the rate of the reading before
+		int32_t _previous_fps = 0; // the estimate from before the last change
 		int32_t _hits_at_estimated = 0;
 		int32_t _hits_above_estimated = 0;
 		int32_t _hits_below_estimated = 0;
@@ -91,8 +93,10 @@ class MainTimerSync {
 		// the frame limit the estimate was made under
 		int _max_fps = 0;
 		int32_t _measurements_above = 0;
+		int32_t _measurements_below = 0;
+		int32_t _rate_below = 0;
 
-		// the least time (usec) between two estimates thrown away because the frames came faster, and what is left of it
+		// the least time (usec) between two estimates thrown away because the frames came at another rate, and what is left of it
 		static constexpr int64_t RELEARN_PAUSE = 30000000;
 		int64_t _relearn_pause = 0;
 	} _delta_smoother;

@@ -51,11 +51,19 @@ void MainFrameTime::clamp_process_step(double min_process_step, double max_proce
 /////////////////////////////////
 
 void MainTimerSync::DeltaSmoother::forget_estimate() {
-	const int max_fps = _max_fps;
-	const int64_t relearn_pause = _relearn_pause;
-	*this = DeltaSmoother();
-	_max_fps = max_fps;
-	_relearn_pause = relearn_pause;
+	DeltaSmoother fresh;
+	fresh._max_fps = _max_fps;
+	fresh._relearn_pause = _relearn_pause;
+	fresh._leftover_time = _leftover_time;
+	fresh._previous_fps = _estimate_complete ? _estimated_fps : _previous_fps;
+	*this = fresh;
+}
+
+int64_t MainTimerSync::DeltaSmoother::pay_leftover(int64_t p_step) {
+	const int64_t limit = p_step / 8;
+	const int64_t part = CLAMP(_leftover_time / 16, -limit, limit);
+	_leftover_time -= part;
+	return p_step + part;
 }
 
 void MainTimerSync::DeltaSmoother::made_new_estimate() {
@@ -111,10 +119,17 @@ void MainTimerSync::DeltaSmoother::update_refresh_rate_estimator(int64_t p_delta
 		// below 50 might be chugging loading stuff, or else
 		// dropping loads of frames, so the estimate will be inaccurate
 		if (fps >= 50) {
+			// Back at the rate from before the last change (a limit for the background, another screen): nothing to learn.
+			if (_previous_fps > 0 && Math::abs(fps - _previous_fps) <= 1) {
+				_estimated_fps = _previous_fps;
+				_estimate_complete = true;
+				_vsync_delta = 1000000 / _estimated_fps;
+				return;
+			}
 			// Two readings in a row must agree. A frame limit that was lifted lets a few frames through at once, and a
 			// first guess above the refresh rate is only lowered by one per several seconds.
-			if (Math::abs(fps - _first_reading) > 1) {
-				_first_reading = fps;
+			if (Math::abs(fps - _last_reading) > 1) {
+				_last_reading = fps;
 				return;
 			}
 			_estimated_fps = fps;
@@ -123,10 +138,15 @@ void MainTimerSync::DeltaSmoother::update_refresh_rate_estimator(int64_t p_delta
 #endif
 		} else {
 			// can't get started until above 50
-			_first_reading = 0;
+			_last_reading = 0;
 			return;
 		}
+	} else if (!_estimate_complete && fps >= 50 && Math::abs(fps - _last_reading) <= 1 && Math::abs(fps - _estimated_fps) * 20 > _estimated_fps) {
+		// The first guess was made while the rate was changing. Two equal readings far from it are a better one.
+		_estimated_fps = fps;
+		made_new_estimate();
 	}
+	_last_reading = fps;
 
 	// we hit our exact estimated refresh rate.
 	// increase our confidence in the estimate.
@@ -258,7 +278,21 @@ bool MainTimerSync::DeltaSmoother::fps_allows_smoothing(int64_t p_delta) {
 				// while the machine was slow, or for another screen. The pause is for a screen that follows the frames
 				// (variable refresh): its rate goes up and down, and each way up would start over.
 				_measurements_above = ratio >= 1.05 ? _measurements_above + 1 : 0;
-				if (_measurements_above >= 4 && _relearn_pause <= 0) {
+
+				// Frames that stay slower are dropped ones when their rate goes up and down, and a slower screen when it
+				// does not.
+				const int32_t rate = Math::round(fps);
+				if (ratio > 0.95 || rate < 50) {
+					_measurements_below = 0;
+				} else if (_measurements_below == 0 || Math::abs(rate - _rate_below) > 1) {
+					_rate_below = rate;
+					_measurements_below = 1;
+				} else {
+					++_measurements_below;
+				}
+
+				const bool known = _previous_fps > 0 && Math::abs(rate - _previous_fps) <= 1;
+				if ((_measurements_above >= 4 || _measurements_below >= 16) && (known || _relearn_pause <= 0)) {
 					_relearn_pause = RELEARN_PAUSE;
 					forget_estimate();
 					return true;
@@ -311,7 +345,7 @@ int64_t MainTimerSync::DeltaSmoother::smooth_delta(int64_t p_delta) {
 	// keep a running guesstimate of the FPS, and turn off smoothing if
 	// conditions not close to the estimated FPS
 	if (!fps_allows_smoothing(p_delta)) {
-		return p_delta;
+		return pay_leftover(p_delta);
 	}
 
 	// we can't cope with negative deltas .. OS bug on some hardware
@@ -327,7 +361,7 @@ int64_t MainTimerSync::DeltaSmoother::smooth_delta(int64_t p_delta) {
 
 	// no smoothing until we know what the refresh rate is
 	if (!_estimate_complete) {
-		return p_delta;
+		return pay_leftover(p_delta);
 	}
 
 	// accumulate the time we have available to use
@@ -343,7 +377,17 @@ int64_t MainTimerSync::DeltaSmoother::smooth_delta(int64_t p_delta) {
 
 	_leftover_time -= units * _vsync_delta;
 
-	return units * _vsync_delta;
+	// More than a whole step ahead of the clock: the frames come much faster than the estimate, which the FPS measurement
+	// only sees at its end. Until then the game would run at more than twice the speed on a screen that went from 60 to 144 Hz.
+	if (_leftover_time < -_vsync_delta) {
+		_leftover_time += units * _vsync_delta - p_delta;
+		return pay_leftover(p_delta);
+	}
+
+	// The estimate is a whole number of frames per second and can be a few percent off: the rest is paid in small parts.
+	// Otherwise it grows, into a step twice as long every few seconds, or, with frames faster than the estimate, without
+	// an end while the game runs faster than the clock.
+	return pay_leftover(units * _vsync_delta);
 }
 
 /////////////////////////////////////
