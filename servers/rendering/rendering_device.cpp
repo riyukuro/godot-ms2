@@ -9378,6 +9378,18 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	DirAccess::make_dir_recursive_absolute(pipeline_cache_file_path.get_base_dir());
 
+	// What a process left that ended while it wrote (see _save_pipeline_cache). A younger one may be another process's, at work now.
+	const String new_file_start = pipeline_cache_file_path.get_file() + ".";
+	const uint64_t now = OS::get_singleton()->get_unix_time();
+	for (const String &file : DirAccess::get_files_at(pipeline_cache_file_path.get_base_dir())) {
+		if (file.begins_with(new_file_start) && file.ends_with(".new")) {
+			const String left = pipeline_cache_file_path.get_base_dir().path_join(file);
+			if (FileAccess::get_modified_time(left) + 600 < now) {
+				DirAccess::remove_absolute(left);
+			}
+		}
+	}
+
 	if (FileAccess::exists(pipeline_cache_file_path)) {
 		Ref<FileAccess> f = FileAccess::open(pipeline_cache_file_path, FileAccess::READ);
 		const uint64_t file_size = f.is_valid() ? f->get_length() : 0;
@@ -9472,8 +9484,9 @@ void RenderingDevice::_save_pipeline_cache(void *p_data) {
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
 
-	// Written beside the file and then put in its place: a process that is killed while it writes keeps the cache it had.
-	const String new_file_path = self->pipeline_cache_file_path + ".new";
+	// Written beside the file and then put in its place: a process that is killed while it writes keeps the cache it had. The
+	// process's own name for it: two that save at once would write into one file.
+	const String new_file_path = vformat("%s.%d.new", self->pipeline_cache_file_path, OS::get_singleton()->get_process_id());
 	bool written = false;
 	{
 		Ref<FileAccess> f = FileAccess::open(new_file_path, FileAccess::WRITE, nullptr);
