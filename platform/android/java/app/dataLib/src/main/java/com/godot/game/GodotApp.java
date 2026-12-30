@@ -71,6 +71,16 @@ public class GodotApp extends GodotActivity {
 	}
 
 	@Override
+	public void onWindowFocusChanged(boolean hasFocus) {
+		super.onWindowFocusChanged(hasFocus);
+		// The system takes the request to hide its bars only from the window with the focus: one made before is lost on some versions.
+		Godot godot = getGodot();
+		if (hasFocus && godot != null && godot.isInImmersiveMode()) {
+			godot.enableImmersiveMode(true, true);
+		}
+	}
+
+	@Override
 	public void onGodotMainLoopStarted() {
 		super.onGodotMainLoopStarted();
 		runOnUiThread(updateWindowAppearance);

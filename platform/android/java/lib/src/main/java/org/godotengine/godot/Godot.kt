@@ -640,8 +640,8 @@ class Godot private constructor(val context: Context) {
 
 				override fun onEnd(animation: WindowInsetsAnimationCompat) {
 					isImeAnimating = false
-					// Fixes an issue on Android 10 and older where immersive mode gets auto disabled after the keyboard is hidden on some devices.
-					if (useImmersive.get() && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+					// The system bars come back with the keyboard on some devices (seen up to Android 11), and stay when it is hidden.
+					if (useImmersive.get()) {
 						runOnHostThread {
 							enableImmersiveMode(enabled = true, override = true)
 						}
