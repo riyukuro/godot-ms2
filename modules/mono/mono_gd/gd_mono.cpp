@@ -96,6 +96,7 @@ mono_threads_enter_gc_unsafe_region_fn mono_threads_enter_gc_unsafe_region = nul
 mono_threads_exit_gc_unsafe_region_fn mono_threads_exit_gc_unsafe_region = nullptr;
 mono_stop_world_fn mono_stop_world = nullptr;
 mono_restart_world_fn mono_restart_world = nullptr;
+mono_dl_fallback_register_fn mono_dl_fallback_register = nullptr;
 #endif
 #endif
 
@@ -394,6 +395,10 @@ bool load_coreclr(void *&r_coreclr_dll_handle) {
 	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_set_crash_chaining", symbol);
 	ERR_FAIL_COND_V(err != OK, false);
 	mono_set_crash_chaining = (mono_set_crash_chaining_fn)symbol;
+
+	err = OS::get_singleton()->get_dynamic_library_symbol_handle(lib, "mono_dl_fallback_register", symbol);
+	ERR_FAIL_COND_V(err != OK, false);
+	mono_dl_fallback_register = (mono_dl_fallback_register_fn)symbol;
 #endif
 
 	return (coreclr_initialize &&
@@ -623,6 +628,26 @@ MonoAssembly *load_assembly_from_pck(MonoAssemblyName *p_assembly_name, char **p
 
 	return assembly;
 }
+
+// Code compiled ahead of time for an assembly X.dll is in a library Mono asks for as X.dll.so. Android unpacks only files
+// named lib*.so from an APK, and the export names them so: the name is mapped here, after the plain one was not found.
+// Without such a library the assembly's methods are compiled when they are first called.
+void *load_aot_library(const char *p_name, int p_flags, char **r_error, void *p_user_data) {
+	if (p_name == nullptr || strchr(p_name, '/') != nullptr) {
+		return nullptr;
+	}
+	const String name = String::utf8(p_name);
+	return name.ends_with(".dll.so") ? dlopen(("lib" + name).utf8().get_data(), RTLD_LAZY | RTLD_LOCAL) : nullptr;
+}
+
+void *aot_library_symbol(void *p_handle, const char *p_name, char **r_error, void *p_user_data) {
+	return dlsym(p_handle, p_name);
+}
+
+void *close_aot_library(void *p_handle, void *p_user_data) {
+	dlclose(p_handle);
+	return nullptr;
+}
 #endif
 
 godot_plugins_initialize_fn initialize_coreclr_and_godot_plugins(bool &r_runtime_initialized) {
@@ -635,6 +660,10 @@ godot_plugins_initialize_fn initialize_coreclr_and_godot_plugins(bool &r_runtime
 	// other platforms can find the assemblies with the default lookup.
 	if (mono_install_assembly_preload_hook != nullptr) {
 		mono_install_assembly_preload_hook(&load_assembly_from_pck, nullptr);
+	}
+
+	if (mono_dl_fallback_register != nullptr) {
+		mono_dl_fallback_register(&load_aot_library, &aot_library_symbol, &close_aot_library, nullptr);
 	}
 
 	// Without this Mono answers a crash in native code with exit(-1): the app is gone without a word.

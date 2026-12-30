@@ -49,4 +49,16 @@ typedef void (*mono_set_signal_chaining_fn)(mono_bool chain_signals);
 
 typedef void (*mono_set_crash_chaining_fn)(mono_bool chain_signals);
 
+typedef void *(*MonoDlFallbackLoad)(const char *name, int flags, char **err, void *user_data);
+
+typedef void *(*MonoDlFallbackSymbol)(void *handle, const char *name, char **err, void *user_data);
+
+typedef void *(*MonoDlFallbackClose)(void *handle, void *user_data);
+
+typedef void *(*mono_dl_fallback_register_fn)(
+		MonoDlFallbackLoad load_func,
+		MonoDlFallbackSymbol symbol_func,
+		MonoDlFallbackClose close_func,
+		void *user_data);
+
 #endif // _MONO_DELEGATES_H_
