@@ -819,7 +819,7 @@ Error EditorExportPlatformAndroid::save_apk_so(const Ref<EditorExportPreset> &p_
 			String abi = abis[abi_index].abi;
 			String dst_path = String("lib").path_join(abi).path_join(p_so.path.get_file());
 			Vector<uint8_t> array = FileAccess::get_file_as_bytes(p_so.path);
-			Error store_err = store_in_apk(ed, dst_path, array, Z_NO_COMPRESSION);
+			Error store_err = store_in_apk(ed, dst_path, array, ed->compress_libs ? Z_DEFLATED : Z_NO_COMPRESSION);
 			ERR_FAIL_COND_V_MSG(store_err, store_err, "Cannot store in apk file '" + dst_path + "'.");
 		}
 	}
@@ -3994,6 +3994,7 @@ Error EditorExportPlatformAndroid::export_project_helper(const Ref<EditorExportP
 	zipFile unaligned_apk = zipOpen2(tmp_unaligned_path.utf8().get_data(), APPEND_STATUS_CREATE, nullptr, &io2);
 
 	Vector<ABI> invalid_abis(enabled_abis);
+	bool compress_libs = false;
 
 	//To temporarily store icon xml data.
 	Vector<uint8_t> themed_icon_xml_data;
@@ -4117,6 +4118,9 @@ Error EditorExportPlatformAndroid::export_project_helper(const Ref<EditorExportP
 
 			// Respect decision on compression made by AAPT for the export template
 			const bool uncompressed = info.compression_method == 0;
+			if (file.get_file() == "libgodot_android.so") {
+				compress_libs = !uncompressed;
+			}
 
 			zip_fileinfo zipfi = get_zip_fileinfo();
 
@@ -4174,11 +4178,13 @@ Error EditorExportPlatformAndroid::export_project_helper(const Ref<EditorExportP
 		APKExportData ed;
 		ed.ep = &ep;
 		ed.apk = unaligned_apk;
+		ed.compress_libs = compress_libs;
 		err = export_project_files(p_preset, p_debug, ignore_apk_file, nullptr, &ed, save_apk_so);
 	} else {
 		APKExportData ed;
 		ed.ep = &ep;
 		ed.apk = unaligned_apk;
+		ed.compress_libs = compress_libs;
 		ed.pd.path = "assets.sparsepck";
 		ed.pd.use_sparse_pck = true;
 		if (p_preset->get_enc_pck() && p_preset->get_enc_directory()) {

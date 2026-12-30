@@ -76,6 +76,8 @@ class EditorExportPlatformAndroid : public EditorExportPlatform {
 		EditorExportPlatform::PackData pd;
 		zipFile apk;
 		EditorProgress *ep = nullptr;
+		// The template keeps its own libraries compressed: the system unpacks them at the install.
+		bool compress_libs = false;
 	};
 
 	struct FeatureInfo {
