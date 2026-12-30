@@ -667,7 +667,8 @@ class Godot private constructor(val context: Context) {
 				override fun onEnd(animation: WindowInsetsAnimationCompat) {
 					isImeAnimating = false
 					// The system bars come back with the keyboard on some devices (seen up to Android 11), and stay when it is hidden.
-					if (useImmersive.get()) {
+					// Not when it has just opened: hiding them can close it again.
+					if (useImmersive.get() && ViewCompat.getRootWindowInsets(topView)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
 						runOnHostThread {
 							enableImmersiveMode(enabled = true, override = true)
 						}
