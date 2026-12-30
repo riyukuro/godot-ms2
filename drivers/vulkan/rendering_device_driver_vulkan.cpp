@@ -6904,6 +6904,14 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
 	VkResult err = vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
+	if (unlikely(err == VK_ERROR_UNKNOWN && physical_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_QUALCOMM)) {
+		// The compiler of these drivers gives up on some pipelines it accepts without its optimizer.
+		pipeline_create_info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+		err = vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
+		if (err == VK_SUCCESS) {
+			print_line("Vulkan: a graphics pipeline the driver refused was made without optimization.");
+		}
+	}
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
 	// Don't print error for VK_ERROR_UNKNOWN on Adreno 660.
