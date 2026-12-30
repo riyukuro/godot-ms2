@@ -761,6 +761,12 @@ void RenderingDeviceDriverVulkan::_check_driver_workarounds(const VkPhysicalDevi
 			p_device_properties.deviceID == 0x6060001 && // Adreno 660
 			strstr(p_device_properties.deviceName, "Turnip") == nullptr;
 
+	// Adreno compilers give up on a shader with too much code or control flow ("PSEUDOIMUL32 must not be seen here", VK_ERROR_UNKNOWN).
+	// An ubershader is the largest form a surface's shader has; the specialized one can still link.
+	driver_workarounds.ubershaders_may_fail =
+			p_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_QUALCOMM &&
+			strstr(p_device_properties.deviceName, "Turnip") == nullptr;
+
 	// Workaround a driver bug on Adreno 730 GPUs that keeps leaking memory on each call to vkResetDescriptorPool.
 	// Which eventually run out of memory. In such case we should not be using linear allocated pools
 	// Bug introduced in driver 512.597.0 and fixed in 512.671.0.

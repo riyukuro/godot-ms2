@@ -514,6 +514,8 @@ protected:
 	static RenderForwardClustered *singleton;
 
 	bool preserve_front_facing_when_mirrored = false; // rendering/shading/overrides/preserve_front_facing_when_mirrored, read on startup.
+	bool disable_ubershaders = false; // The driver's compiler crashes on them (DriverWorkarounds), read on startup.
+	bool ubershaders_may_fail = false; // The driver refuses some of them (DriverWorkarounds): the surface's own pipeline is drawn then.
 	bool saturate_each_blend = false; // rendering/transparency/saturate_each_blend, read on startup (the precompile is keyed on it).
 	bool motion_age_out_external = false; // True while the path tracer renders: it ages motion vectors in its own pre-pass.
 

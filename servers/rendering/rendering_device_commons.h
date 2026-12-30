@@ -1063,6 +1063,7 @@ public:
 		bool avoid_compute_after_draw = false;
 		bool dont_print_on_render_pipeline_creation_failure = false;
 		bool disable_ubershaders = false;
+		bool ubershaders_may_fail = false; // The driver refuses some of them: the specialized pipeline has to be drawn instead.
 		bool avoid_store_op_dont_care_in_draw_list_with_no_bound_pipeline = false;
 	};
 
