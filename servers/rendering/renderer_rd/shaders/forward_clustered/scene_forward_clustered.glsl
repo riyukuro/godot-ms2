@@ -251,6 +251,18 @@ uint multimesh_stride() {
 	return stride;
 }
 
+// The scene data is read from its uniform buffer. As a parameter, the driver of an Adreno keeps a copy of the
+// whole block (about 3 KB) for each shader thread, and each pipeline takes tens of megabytes. Only the motion
+// vectors run this function a second time, for the previous frame's block.
+#ifdef MOTION_VECTORS
+#define SCENE_DATA_PARAMETER in SceneData scene_data,
+#define SCENE_DATA_ARGUMENT(m_data) m_data,
+#else
+#define scene_data scene_data_block.data
+#define SCENE_DATA_PARAMETER
+#define SCENE_DATA_ARGUMENT(m_data)
+#endif
+
 void vertex_shader(vec3 vertex_input,
 #ifdef NORMAL_USED
 		in vec3 normal_input,
@@ -259,7 +271,7 @@ void vertex_shader(vec3 vertex_input,
 		in vec3 tangent_input,
 		in vec3 binormal_input,
 #endif
-		in uint instance_index, in uint multimesh_offset, in SceneData scene_data, in mat3x4 in_model_matrix,
+		in uint instance_index, in uint multimesh_offset, SCENE_DATA_PARAMETER in mat3x4 in_model_matrix,
 #ifdef USE_DOUBLE_PRECISION
 		in vec3 model_precision,
 #endif
@@ -853,7 +865,7 @@ void main() {
 			prev_tangent,
 			prev_binormal,
 #endif
-			instance_index, draw_call.multimesh_motion_vectors_previous_offset, scene_data_block.prev_data, instances.data[instance_index].prev_transform,
+			instance_index, draw_call.multimesh_motion_vectors_previous_offset, SCENE_DATA_ARGUMENT(scene_data_block.prev_data) instances.data[instance_index].prev_transform,
 #ifdef USE_DOUBLE_PRECISION
 			instances.data[instance_index].prev_model_precision.xyz,
 #endif
@@ -897,7 +909,7 @@ void main() {
 			tangent,
 			binormal,
 #endif
-			instance_index, draw_call.multimesh_motion_vectors_current_offset, scene_data_block.data, instances.data[instance_index].transform,
+			instance_index, draw_call.multimesh_motion_vectors_current_offset, SCENE_DATA_ARGUMENT(scene_data_block.data) instances.data[instance_index].transform,
 #ifdef USE_DOUBLE_PRECISION
 			instances.data[instance_index].model_precision.xyz,
 #endif
@@ -1222,8 +1234,11 @@ vec3 encode24(vec3 v) {
 }
 #endif // MODE_RENDER_NORMAL_ROUGHNESS
 
-void fragment_shader(in SceneData scene_data) {
-	uint instance_index = sc_multimesh() ? draw_call.instance_index : instance_index_interp;
+// Read from the uniform buffer, not a parameter: see vertex_shader. One small parameter stays, so that main has a
+// local variable: the SPIR-V optimizer crashes on a function that calls others and has none.
+#define scene_data scene_data_block.data
+
+void fragment_shader(in uint instance_index) {
 
 #ifdef MATERIAL_TABLE_USED
 	material_row = uint(instances.data[instance_index].compressed_aabb_position_pad.w);
@@ -1556,7 +1571,7 @@ void fragment_shader(in SceneData scene_data) {
 	// Draw "fixed" fog before volumetric fog to ensure volumetric fog can appear in front of the sky.
 
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_FOG)) {
-		fog = fog_process(scene_data_block.data, vertex);
+		fog = fog_process(vertex);
 		// Premultiply by opacity and convert opacity to transmittance to match volumetric fog.
 		fog.rgb *= fog.a;
 		fog.a = 1.0 - fog.a;
@@ -3310,5 +3325,5 @@ void main() {
 	}
 #endif
 
-	fragment_shader(scene_data_block.data);
+	fragment_shader(sc_multimesh() ? draw_call.instance_index : instance_index_interp);
 }

@@ -235,7 +235,7 @@ vec4 rt_fog_at(vec3 world_pos, vec3 view_vertex, bool camera_segment) {
 	bool use_fog = (RT_FLAGS & RT_FLAG_FOG_ENABLED) != 0u;
 	vec4 fog = vec4(0.0, 0.0, 0.0, 1.0);
 	if (use_fog) {
-		fog = fog_process(scene_data_block.data, view_vertex);
+		fog = fog_process(view_vertex);
 		fog = vec4(fog.rgb * fog.a, 1.0 - fog.a);
 	}
 	if (camera_segment && rt_volumetric_fog_enabled()) {
