@@ -740,7 +740,7 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 		return;
 	}
 
-	ERR_FAIL_COND(pipeline.is_null());
+	ERR_FAIL_COND_MSG(pipeline.is_null(), vformat("The driver refused the %s of \"%s\" (version %d, color pass flags %d, specialization %x %x).", p_pipeline_key.ubershader ? "ubershader" : "specialized pipeline", path, p_pipeline_key.version, p_pipeline_key.color_pass_flags, p_pipeline_key.shader_specialization.packed_0, p_pipeline_key.shader_specialization.packed_1));
 
 	pipeline_hash_map.add_compiled_pipeline(p_pipeline_key.hash(), pipeline);
 }
