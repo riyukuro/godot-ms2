@@ -207,6 +207,7 @@ class Godot private constructor(val context: Context) {
 	private var commandLine : MutableList<String> = ArrayList<String>()
 	internal var xrMode = XRMode.REGULAR
 	private val useImmersive = AtomicBoolean(false)
+	private var barsHiddenAt = 0L
 	private val isEdgeToEdge = AtomicBoolean(false)
 	private var useDebugOpengl = false
 	internal var darkMode = false
@@ -377,6 +378,7 @@ class Godot private constructor(val context: Context) {
 			ViewCompat.setOnApplyWindowInsetsListener(rootView) { v: View, insets: WindowInsetsCompat ->
 				v.post {
 					resetVirtualKeyboardHeight(insets)
+					keepSystemBarsHidden(insets)
 				}
 				WindowInsetsCompat.CONSUMED
 			}
@@ -409,6 +411,7 @@ class Godot private constructor(val context: Context) {
 					}
 
 					resetVirtualKeyboardHeight(insets)
+					keepSystemBarsHidden(insets)
 				}
 				WindowInsetsCompat.CONSUMED
 			}
@@ -432,6 +435,21 @@ class Godot private constructor(val context: Context) {
 		}
 	}
 
+	/** Some devices show the system bars again without telling: in immersive mode they are asked to hide each time they appear. */
+	private fun keepSystemBarsHidden(insets: WindowInsetsCompat) {
+		if (!useImmersive.get() || !insets.isVisible(WindowInsetsCompat.Type.statusBars()) || insets.isVisible(WindowInsetsCompat.Type.ime())) {
+			return
+		}
+		// At most once a second, for a window whose bars the system does not hide (split screen).
+		val now = SystemClock.uptimeMillis()
+		if (now - barsHiddenAt < 1000) {
+			return
+		}
+		barsHiddenAt = now
+		Log.i(TAG, "The system bars appeared in immersive mode, hiding them")
+		enableImmersiveMode(enabled = true, override = true)
+	}
+
 	/**
 	 * Toggle immersive mode.
 	 * Must be called from the UI thread.
@@ -448,6 +466,14 @@ class Godot private constructor(val context: Context) {
 		}
 
 		WindowCompat.setDecorFitsSystemWindows(window, !(isEdgeToEdge.get() || useImmersive.get()))
+		if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R && !isEditorBuild()) {
+			// The insets controller is new in Android 11 and some devices keep the status bar with it; the window flag of the versions before still works.
+			if (enabled) {
+				window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+			} else {
+				window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+			}
+		}
 		val controller = WindowInsetsControllerCompat(window, window.decorView)
 		if (enabled) {
 			controller.hide(WindowInsetsCompat.Type.systemBars())
