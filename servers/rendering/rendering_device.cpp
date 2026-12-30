@@ -9472,9 +9472,21 @@ void RenderingDevice::_save_pipeline_cache(void *p_data) {
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
 
-	Ref<FileAccess> f = FileAccess::open(self->pipeline_cache_file_path, FileAccess::WRITE, nullptr);
-	if (f.is_valid()) {
-		f->store_buffer(cache_blob);
+	// Written beside the file and then put in its place: a process that is killed while it writes keeps the cache it had.
+	const String new_file_path = self->pipeline_cache_file_path + ".new";
+	bool written = false;
+	{
+		Ref<FileAccess> f = FileAccess::open(new_file_path, FileAccess::WRITE, nullptr);
+		if (f.is_null()) {
+			return;
+		}
+		written = f->store_buffer(cache_blob);
+		f->flush();
+		written = written && f->get_error() == OK;
+	}
+	if (!written || DirAccess::rename_absolute(new_file_path, self->pipeline_cache_file_path) != OK) {
+		DirAccess::remove_absolute(new_file_path);
+		WARN_PRINT("The pipeline cache could not be saved; the one saved before stays.");
 	}
 }
 
