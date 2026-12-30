@@ -735,8 +735,8 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 
 	RID pipeline = RD::get_singleton()->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants);
 
-	// Don't print error when it's expected.
-	if (unlikely(pipeline.is_null() && RD::get_singleton()->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
+	// Don't print error when it's expected: the specialized pipeline draws in the ubershader's place. Nothing draws in its own.
+	if (unlikely(pipeline.is_null() && p_pipeline_key.ubershader && RD::get_singleton()->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
 		return;
 	}
 
