@@ -1130,7 +1130,7 @@
 		</member>
 		<member name="dotnet/android/guard_compiled_code" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], an exported Android game that dies while it starts is started without the .NET code compiled ahead of time the next time, in case that code is the reason. One start is made without it after the first failure, ten after each further failure in a row; then it is loaded again. Starting takes longer without it. A start that ends because the app was sent to the background, or because the game started itself again ([method OS.create_instance]), does not count.
-			[b]Note:[/b] The game has to say when it is up, or every start counts as failed: call [code]godot_mono_start_finished[/code] (no parameters, no return value) of the library [code]godot_android[/code] with [code]DllImport[/code], for example when its first menu is shown.
+			[b]Note:[/b] The game has to say when it is up, or every start counts as failed: call [code]godot_mono_start_finished[/code] (no parameters, no return value) of the library [code]godot_android[/code] with [code]DllImport[/code], for example when its first menu is shown. [code]godot_mono_failed_starts[/code] of the same library (no parameters) returns the number of failed starts in a row that the running one leaves the compiled code out for, 0 if it loads it, so that the game can report them.
 		</member>
 		<member name="dotnet/project/assembly_name" type="String" setter="" getter="" default="&quot;&quot;">
 			Name of the .NET assembly. This name is used as the name of the [code].csproj[/code] and [code].sln[/code] files. By default, it's set to the name of the project ([member application/config/name]) allowing to change it in the future without affecting the .NET assembly.

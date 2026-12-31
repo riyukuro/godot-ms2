@@ -707,11 +707,12 @@ bool begin_noted_start() {
 		if (!write_start_note()) {
 			unlink(path.get_data()); // An old note that stays would count at every start.
 			start_guard_path = CharString();
+			start_guard = StartGuard();
 			return true;
 		}
 	}
 	if (!start_guard.with_code) {
-		print_line(vformat(".NET: The last start with the code compiled ahead of time did not finish (%d in a row): this one goes without.", start_guard.failures));
+		print_line(vformat(".NET: The last start with the code compiled ahead of time did not finish (%d in a row): this one goes without.", start_guard.left_out_for()));
 	}
 	return start_guard.with_code;
 }
@@ -1069,6 +1070,12 @@ bool is_large_section(const LargeSection *p_section) {
 // The game calls this when it is up (see the project setting dotnet/android/guard_compiled_code).
 extern "C" __attribute__((visibility("default"), used)) void godot_mono_start_finished() {
 	end_noted_start(true);
+}
+
+// For the game's own log and error reports: the failed starts in a row that this one leaves the compiled code out for, 0 if it loads it.
+extern "C" __attribute__((visibility("default"), used)) int32_t godot_mono_failed_starts() {
+	MutexLock lock(start_guard_mutex);
+	return start_guard.left_out_for();
 }
 
 void GDMono::stop_watching_start() {

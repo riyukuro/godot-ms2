@@ -108,4 +108,9 @@ struct StartGuard {
 		}
 		return failures > 0;
 	}
+
+	// The failed starts in a row that this start leaves the compiled code out for, 0 if it loads it.
+	int left_out_for() const {
+		return with_code ? 0 : failures;
+	}
 };

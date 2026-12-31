@@ -132,6 +132,28 @@ TEST_CASE("[Mono][StartGuard] A start without the compiled code that starts itse
 	CHECK(phone.start(UP));
 }
 
+TEST_CASE("[Mono][StartGuard] A start without the compiled code can say how many failed") {
+	StartGuard guard;
+	int64_t pid = 100;
+	guard.begin("/data/app/one", pid++, false);
+	CHECK(guard.left_out_for() == 0);
+	guard.begin("/data/app/one", pid++, false); // The one before died.
+	CHECK(guard.left_out_for() == 1);
+	guard.end(true);
+	CHECK(guard.left_out_for() == 1); // Also once it is up.
+	guard.begin("/data/app/one", pid++, false);
+	CHECK(guard.left_out_for() == 0); // Loads it again, though the failure is not forgotten yet.
+	for (int i = 0; i < StartGuard::RETRY_AFTER; i++) {
+		guard.begin("/data/app/one", pid++, false);
+		CHECK(guard.left_out_for() == 2);
+		guard.end(true);
+	}
+	guard.begin("/data/app/one", pid++, false);
+	CHECK(guard.left_out_for() == 0);
+	guard.end(true);
+	CHECK(guard.failures == 0);
+}
+
 TEST_CASE("[Mono][StartGuard] An update or a new installation starts afresh") {
 	Phone phone;
 	CHECK(phone.start(DIES));
