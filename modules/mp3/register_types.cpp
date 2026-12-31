@@ -59,7 +59,11 @@ static void _editor_init() {
 void initialize_mp3_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(AudioStreamMP3);
+
+#ifndef DR_MP3_ONLY_MP3
+		// Without layers I and II it would take a sound and play silence. A project that finds no class can unpack the sound itself.
 		GDREGISTER_CLASS(AudioStreamMPEGFrames);
+#endif
 
 		GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/mpeg_frames_max_first_decodes_per_mix", PROPERTY_HINT_RANGE, "0,256,1"), 0);
 		GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/mpeg_frames_max_first_decodes_per_mix.mobile", PROPERTY_HINT_RANGE, "0,256,1"), 50);

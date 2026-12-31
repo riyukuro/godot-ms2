@@ -6,7 +6,7 @@
 	<description>
 		Plays a sound whose bytes are whole MPEG audio layer I or II frames of one format, one after another, as sound banks hold them. The bytes stay compressed in memory. The frames are decoded one at a time on the audio thread, so starting a sound costs the calling thread no decoding.
 		A start inside the sound and the start of each loop pass are exact to the sample. Samples have the steps of 16-bit audio, so the sound equals the one unpacked into a 16-bit [AudioStreamWAV].
-		[b]Note:[/b] The engine must be built with [code]mp3_extra_formats=yes[/code]. For MP3 (layer III) use [AudioStreamMP3].
+		[b]Note:[/b] The class is only there in an engine built with [code]mp3_extra_formats=yes[/code] (the default). For MP3 (layer III) use [AudioStreamMP3].
 	</description>
 	<tutorials>
 		<link title="Audio streams">$DOCS_URL/tutorials/audio/audio_streams.html</link>
