@@ -1295,7 +1295,10 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 
 		// Copy to the worker's staging buffer.
 		uint8_t *data_ptr = driver->buffer_map(transfer_worker->staging_buffer);
-		ERR_FAIL_NULL_V(data_ptr, ERR_CANT_CREATE);
+		if (unlikely(data_ptr == nullptr)) {
+			_release_transfer_worker(transfer_worker);
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Can't map the staging buffer of a transfer worker, the buffer stays without its data.");
+		}
 
 		memcpy(data_ptr + transfer_worker_offset, p_data.ptr(), p_data.size());
 		driver->buffer_unmap(transfer_worker->staging_buffer);
@@ -2611,7 +2614,10 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 			staging_local_offset = 0;
 
 			write_ptr = driver->buffer_map(transfer_worker->staging_buffer);
-			ERR_FAIL_NULL_V(write_ptr, ERR_CANT_CREATE);
+			if (unlikely(write_ptr == nullptr)) {
+				_release_transfer_worker(transfer_worker);
+				ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Can't map the staging buffer of a transfer worker, the texture layer stays without its data.");
+			}
 
 			if (driver->api_trait_get(RDD::API_TRAIT_HONORS_PIPELINE_BARRIERS) && driver->api_trait_get(RDD::API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS)) {
 				// Transition the texture to the optimal layout.
