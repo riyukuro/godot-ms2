@@ -35,18 +35,9 @@
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/render_data.h"
 
-class RenderDataRD : public RenderData {
-	GDCLASS(RenderDataRD, RenderData);
-
-public:
-	// Access methods to expose data externally
-	virtual Ref<RenderSceneBuffers> get_render_scene_buffers() const override { return render_buffers; }
-	virtual RenderSceneData *get_render_scene_data() const override { return scene_data; }
-
-	virtual RID get_environment() const override { return environment; }
-	virtual RID get_camera_attributes() const override { return camera_attributes; }
-
-	// Members are publicly accessible within the render engine.
+// The fields of RenderDataRD, apart from the object so that all of them can be set back in one go. Publicly accessible within the
+// render engine. Every field needs an initial value: a kept RenderDataRD starts each view with these.
+struct RenderDataFieldsRD {
 	Ref<RenderSceneBuffersRD> render_buffers;
 	RenderSceneDataRD *scene_data = nullptr;
 
@@ -106,4 +97,23 @@ public:
 	const PagedArray<RenderGeometryInstance *> *rt_instances = nullptr;
 	const PagedArray<RID> *rt_lights = nullptr;
 	const PagedArray<RID> *rt_decals = nullptr;
+};
+
+class RenderDataRD : public RenderData, public RenderDataFieldsRD {
+	GDCLASS(RenderDataRD, RenderData);
+
+public:
+	// Access methods to expose data externally
+	virtual Ref<RenderSceneBuffers> get_render_scene_buffers() const override { return render_buffers; }
+	virtual RenderSceneData *get_render_scene_data() const override { return scene_data; }
+
+	virtual RID get_environment() const override { return environment; }
+	virtual RID get_camera_attributes() const override { return camera_attributes; }
+
+	// Makes the object as good as new, for the renderer that keeps one and fills it for view after view.
+	void reset() {
+		static const RenderDataFieldsRD empty;
+		RenderDataFieldsRD::operator=(empty);
+		RenderSceneDataRD::remove_all_meta(this);
+	}
 };

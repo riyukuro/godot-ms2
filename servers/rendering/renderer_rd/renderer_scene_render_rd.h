@@ -132,6 +132,15 @@ private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	static RendererSceneRenderRD *singleton;
 
+	/* Render data */
+
+	// render_scene() fills these two for every view and sets them back after it. They are objects compositor effects get to see:
+	// a new pair per view and frame would give every script language a new wrapper to make, track and collect for each. Used on
+	// the render thread only.
+	RenderDataRD *kept_render_data = nullptr;
+	RenderSceneDataRD *kept_scene_data = nullptr;
+	bool kept_render_data_in_use = false;
+
 	/* Shadow atlas */
 	RSE::ShadowQuality shadows_quality = RSE::SHADOW_QUALITY_MAX; //So it always updates when first set
 	RSE::ShadowQuality directional_shadow_quality = RSE::SHADOW_QUALITY_MAX;

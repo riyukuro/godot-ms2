@@ -36,17 +36,16 @@
 // This is a container for data related to rendering a single frame of a viewport where we load this data into a UBO
 // that can be used by the main scene shader but also by various effects.
 
-class RenderSceneDataRD : public RenderSceneData {
-	GDCLASS(RenderSceneDataRD, RenderSceneData);
-
-public:
+// The fields of RenderSceneDataRD, apart from the object so that all of them can be set back in one go. Every field needs an
+// initial value: a kept RenderSceneDataRD starts each view with these.
+struct RenderSceneDataFieldsRD {
 	bool calculate_motion_vectors = false;
 
 	Transform3D cam_transform;
 	Projection cam_projection;
 	Vector2 taa_jitter;
 	float taa_frame_count = 0.0f;
-	uint32_t camera_visible_layers;
+	uint32_t camera_visible_layers = 0;
 	bool cam_orthogonal = false;
 	bool flip_y = false;
 
@@ -79,14 +78,26 @@ public:
 	Size2 shadow_atlas_pixel_size;
 	Size2 directional_shadow_pixel_size;
 
-	float radiance_pixel_size;
-	float radiance_border_size;
+	float radiance_pixel_size = 0.0;
+	float radiance_border_size = 0.0;
 	Size2 reflection_atlas_border_size;
 
-	float time;
-	float time_step;
+	float time = 0.0;
+	float time_step = 0.0;
 
 	uint32_t frame_number = 0; ///< Monotonic frame counter, unlike taa_frame_count which wraps with the jitter cycle.
+
+	RID uniform_buffer; // The scene data is loaded into this uniform buffer (supplied externally).
+};
+
+class RenderSceneDataRD : public RenderSceneData, public RenderSceneDataFieldsRD {
+	GDCLASS(RenderSceneDataRD, RenderSceneData);
+
+public:
+	// Makes the object as good as new, for the renderer that keeps one and fills it for view after view.
+	void reset();
+	// What a script may have attached to a kept object.
+	static void remove_all_meta(Object *p_object);
 
 	virtual Transform3D get_cam_transform() const override;
 	virtual Projection get_cam_projection() const override;
@@ -102,8 +113,6 @@ public:
 	static uint32_t get_uniform_buffer_size_bytes() { return sizeof(UBODATA); }
 
 private:
-	RID uniform_buffer; // loaded into this uniform buffer (supplied externally)
-
 	enum SceneDataFlags {
 		SCENE_DATA_FLAGS_USE_AMBIENT_LIGHT = 1 << 0,
 		SCENE_DATA_FLAGS_USE_AMBIENT_CUBEMAP = 1 << 1,

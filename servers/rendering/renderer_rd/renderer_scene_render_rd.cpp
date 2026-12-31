@@ -1505,8 +1505,15 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 	// View count of our render target must match our camera data.
 	ERR_FAIL_COND_MSG(rb->get_view_count() != p_camera_data->view_count, "The current camera doesn't match the view count of the viewport. Please make sure the correct camera is used or is set to current.");
 
+	// The kept objects are empty here. A view that is rendered while another one is (from a compositor effect) gets its own.
+	const bool use_kept_data = !kept_render_data_in_use;
+	RenderSceneDataRD &scene_data = use_kept_data ? *kept_scene_data : *memnew(RenderSceneDataRD);
+	RenderDataRD &render_data = use_kept_data ? *kept_render_data : *memnew(RenderDataRD);
+	if (use_kept_data) {
+		kept_render_data_in_use = true;
+	}
+
 	// setup scene data
-	RenderSceneDataRD scene_data;
 	{
 		// Our first camera is used by default
 		scene_data.cam_transform = p_camera_data->main_transform;
@@ -1582,7 +1589,6 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 	}
 
 	//assign render data
-	RenderDataRD render_data;
 	{
 		render_data.render_buffers = rb;
 		render_data.scene_data = &scene_data;
@@ -1649,6 +1655,17 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 
 	//calls _pre_opaque_render between depth pre-pass and opaque pass
 	_render_scene(&render_data, clear_color);
+
+	if (use_kept_data) {
+		// Nothing of this view is left for the next one or for an effect that has stored the object: the buffers are let go and no
+		// pointer to the lists of the caller stays.
+		render_data.reset();
+		scene_data.reset();
+		kept_render_data_in_use = false;
+	} else {
+		memdelete(&render_data);
+		memdelete(&scene_data);
+	}
 }
 
 void RendererSceneRenderRD::render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) {
@@ -1975,6 +1992,9 @@ RendererSceneRenderRD::RendererSceneRenderRD() {
 }
 
 void RendererSceneRenderRD::init() {
+	kept_render_data = memnew(RenderDataRD);
+	kept_scene_data = memnew(RenderSceneDataRD);
+
 	max_cluster_elements = get_max_elements();
 	RendererRD::LightStorage::get_singleton()->set_max_cluster_elements(max_cluster_elements);
 
@@ -2076,6 +2096,13 @@ void RendererSceneRenderRD::init() {
 }
 
 RendererSceneRenderRD::~RendererSceneRenderRD() {
+	if (kept_render_data) {
+		memdelete(kept_render_data);
+	}
+	if (kept_scene_data) {
+		memdelete(kept_scene_data);
+	}
+
 	memdelete(forward_id_storage);
 
 	memdelete(bokeh_dof);

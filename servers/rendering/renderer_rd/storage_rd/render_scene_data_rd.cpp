@@ -67,6 +67,20 @@ Projection RenderSceneDataRD::get_view_projection(uint32_t p_view) const {
 	return correction * view_projection[p_view];
 }
 
+void RenderSceneDataRD::reset() {
+	static const RenderSceneDataFieldsRD empty;
+	RenderSceneDataFieldsRD::operator=(empty);
+	remove_all_meta(this);
+}
+
+void RenderSceneDataRD::remove_all_meta(Object *p_object) {
+	List<StringName> names;
+	p_object->get_meta_list(&names);
+	for (const StringName &name : names) {
+		p_object->remove_meta(name);
+	}
+}
+
 RID RenderSceneDataRD::create_uniform_buffer() {
 	return RD::get_singleton()->uniform_buffer_create(sizeof(UBODATA));
 }

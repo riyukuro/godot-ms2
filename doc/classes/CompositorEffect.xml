@@ -15,7 +15,7 @@
 			<param index="0" name="effect_callback_type" type="int" />
 			<param index="1" name="render_data" type="RenderData" />
 			<description>
-				Implement this function with your custom rendering code. [param effect_callback_type] should always match the effect callback type you've specified in [member effect_callback_type]. [param render_data] provides access to the rendering state, it is only valid during rendering and should not be stored.
+				Implement this function with your custom rendering code. [param effect_callback_type] should always match the effect callback type you've specified in [member effect_callback_type]. [param render_data] provides access to the rendering state, it is only valid during this call and should not be stored: the same object is given for the next viewport and the next frame, with their data.
 			</description>
 		</method>
 	</methods>
