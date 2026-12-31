@@ -1286,6 +1286,7 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		// Otherwise, use a transfer worker.
 		uint32_t transfer_worker_offset;
 		TransferWorker *transfer_worker = _acquire_transfer_worker(p_data.size(), p_required_align, transfer_worker_offset);
+		ERR_FAIL_NULL_V_MSG(transfer_worker, ERR_CANT_CREATE, "Can't create the staging buffer of a transfer worker, the buffer stays without its data.");
 		p_buffer->transfer_worker_index = transfer_worker->index;
 
 		{
@@ -2587,6 +2588,7 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
+			ERR_FAIL_NULL_V_MSG(transfer_worker, ERR_CANT_CREATE, "Can't create the staging buffer of a transfer worker, the texture layer stays without its data.");
 			if (texture->transfer_worker_index >= 0 && texture->transfer_worker_index != (int32_t)transfer_worker->index) {
 				// An earlier layer went to another worker: that operation must be waited for as well before the texture is used or freed.
 				Texture::TransferWorkerOperation *other = nullptr;
@@ -7869,6 +7871,14 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 			uint32_t new_staging_buffer_size = Math::next_power_of_2(expected_buffer_size);
 			transfer_worker->staging_buffer_size_allocated = new_staging_buffer_size;
 			transfer_worker->staging_buffer = driver->buffer_create(new_staging_buffer_size, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+
+			if (unlikely(!transfer_worker->staging_buffer)) {
+				// Forget the sizes, so the next transfer tries again with only what it needs, and give the worker back.
+				transfer_worker->staging_buffer_size_allocated = 0;
+				transfer_worker->max_transfer_size = 0;
+				_release_transfer_worker(transfer_worker);
+				return nullptr;
+			}
 		}
 	}
 
@@ -8040,7 +8050,9 @@ void RenderingDevice::_free_transfer_workers() {
 	for (uint32_t i = 0; i < transfer_worker_pool_size; i++) {
 		TransferWorker *worker = transfer_worker_pool[i];
 		driver->fence_free(worker->command_fence);
-		driver->buffer_free(worker->staging_buffer);
+		if (worker->staging_buffer) {
+			driver->buffer_free(worker->staging_buffer);
+		}
 		driver->command_pool_free(worker->command_pool);
 		memdelete(worker);
 	}
