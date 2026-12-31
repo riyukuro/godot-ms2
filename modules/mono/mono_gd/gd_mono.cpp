@@ -60,9 +60,11 @@
 #ifndef TOOLS_ENABLED
 #ifdef ANDROID_ENABLED
 #include "../thirdparty/mono_delegates.h"
+#include "../utils/start_guard.h"
 
 #include "platform/android/file_access_android.h"
 
+#include <signal.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -648,6 +650,71 @@ void *close_aot_library(void *p_handle, void *p_user_data) {
 	dlclose(p_handle);
 	return nullptr;
 }
+
+// The note of a start that is under way, see StartGuard. Plain files: it is also written from the app's UI thread.
+Mutex start_guard_mutex;
+StartGuard start_guard;
+CharString start_guard_path; // Empty unless this process has a start noted.
+bool start_not_watched = false; // The app left the screen or asked for a new instance of itself.
+
+bool write_start_note() {
+	const CharString text = start_guard.to_text().utf8();
+	const CharString part = (String::utf8(start_guard_path.get_data()) + ".part").utf8();
+	FILE *file = fopen(part.get_data(), "wb");
+	if (file == nullptr) {
+		return false;
+	}
+	const bool written = fwrite(text.get_data(), 1, text.length(), file) == (size_t)text.length();
+	return fclose(file) == 0 && written && rename(part.get_data(), start_guard_path.get_data()) == 0;
+}
+
+void end_noted_start(bool p_up) {
+	MutexLock lock(start_guard_mutex);
+	if (!p_up) {
+		start_not_watched = true;
+	}
+	if (start_guard_path.length() == 0) {
+		return;
+	}
+	if (!start_guard.end(p_up) || !write_start_note()) {
+		unlink(start_guard_path.get_data());
+	}
+	start_guard_path = CharString();
+}
+
+// Notes the start and returns whether it loads the code compiled ahead of time. Where nothing can be noted, it does.
+bool begin_noted_start() {
+	Dl_info library;
+	if (!GLOBAL_GET("dotnet/android/guard_compiled_code") || dladdr((void *)&begin_noted_start, &library) == 0 || library.dli_fname == nullptr) {
+		return true;
+	}
+	MutexLock lock(start_guard_mutex);
+	const CharString path = OS::get_singleton()->get_user_data_dir().path_join(".dotnet_start").utf8();
+	if (FILE *file = fopen(path.get_data(), "rb")) {
+		char text[4096];
+		const size_t length = fread(text, 1, sizeof(text), file);
+		fclose(file);
+		start_guard.parse(String::utf8(text, length));
+	}
+	// Each installation and each update of an app gets a folder with a new name.
+	const pid_t pid = getpid();
+	const bool running = start_guard.pid > 0 && start_guard.pid != pid && kill((pid_t)start_guard.pid, 0) == 0;
+	if (start_guard.begin(String::utf8(library.dli_fname), pid, running)) {
+		if (start_not_watched) {
+			start_guard.end(false); // It left the screen before the note could be written.
+		}
+		start_guard_path = path;
+		if (!write_start_note()) {
+			unlink(path.get_data()); // An old note that stays would count at every start.
+			start_guard_path = CharString();
+			return true;
+		}
+	}
+	if (!start_guard.with_code) {
+		print_line(vformat(".NET: The last start with the code compiled ahead of time did not finish (%d in a row): this one goes without.", start_guard.failures));
+	}
+	return start_guard.with_code;
+}
 #endif
 
 godot_plugins_initialize_fn initialize_coreclr_and_godot_plugins(bool &r_runtime_initialized) {
@@ -662,7 +729,7 @@ godot_plugins_initialize_fn initialize_coreclr_and_godot_plugins(bool &r_runtime
 		mono_install_assembly_preload_hook(&load_assembly_from_pck, nullptr);
 	}
 
-	if (mono_dl_fallback_register != nullptr) {
+	if (begin_noted_start() && mono_dl_fallback_register != nullptr) {
 		mono_dl_fallback_register(&load_aot_library, &aot_library_symbol, &close_aot_library, nullptr);
 	}
 
@@ -998,6 +1065,15 @@ bool is_large_section(const LargeSection *p_section) {
 }
 
 } // namespace
+
+// The game calls this when it is up (see the project setting dotnet/android/guard_compiled_code).
+extern "C" __attribute__((visibility("default"), used)) void godot_mono_start_finished() {
+	end_noted_start(true);
+}
+
+void GDMono::stop_watching_start() {
+	end_noted_start(false);
+}
 
 // Gives the pages of the free chunks back to the system; Mono clears a chunk before it uses it again, and the system hands out a clear
 // page for it then. p_newest lies in the newest section (an array that takes a whole one, made right before), from which the list goes on

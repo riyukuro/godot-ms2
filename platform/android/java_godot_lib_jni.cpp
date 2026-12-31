@@ -59,12 +59,18 @@
 #include "servers/display/accessibility_server.h"
 #include "servers/rendering/rendering_server.h"
 
+#include "modules/modules_enabled.gen.h" // For mono.
+
 #ifndef XR_DISABLED
 #include "servers/xr/xr_server.h"
 #endif // XR_DISABLED
 
 #ifdef TOOLS_ENABLED
 #include "editor/settings/editor_settings.h"
+#endif
+
+#ifdef MODULE_MONO_ENABLED
+#include "modules/mono/mono_gd/gd_mono.h"
 #endif
 
 #include <android/asset_manager_jni.h>
@@ -739,6 +745,13 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_onRendererResumed(JNI
 	if (os_android->get_main_loop()) {
 		os_android->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_RESUMED);
 	}
+}
+
+// Called on the UI thread, at any time: also while the render thread is still busy starting the engine.
+JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_onActivityPaused(JNIEnv *env, jclass clazz) {
+#if defined(MODULE_MONO_ENABLED) && !defined(TOOLS_ENABLED)
+	GDMono::stop_watching_start();
+#endif
 }
 
 JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_onRendererPaused(JNIEnv *env, jclass clazz) {

@@ -771,6 +771,7 @@ class Godot private constructor(val context: Context) {
 			return
 		}
 
+		GodotLib.onActivityPaused()
 		for (plugin in pluginRegistry.allPlugins) {
 			plugin.onMainPause()
 		}

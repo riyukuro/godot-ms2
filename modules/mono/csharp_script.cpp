@@ -115,6 +115,7 @@ void CSharpLanguage::init() {
 	}
 #endif // DEBUG_ENABLED
 
+	GLOBAL_DEF("dotnet/android/guard_compiled_code", false);
 	GLOBAL_DEF("dotnet/project/assembly_name", "");
 #ifdef TOOLS_ENABLED
 	GLOBAL_DEF("dotnet/project/solution_directory", "");

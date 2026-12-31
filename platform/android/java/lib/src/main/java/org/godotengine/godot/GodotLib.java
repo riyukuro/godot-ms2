@@ -315,6 +315,11 @@ public class GodotLib {
 	public static native void onRendererResumed();
 
 	/**
+	 * Invoked on the UI thread when the Android app pauses, even while the engine is still starting.
+	 */
+	public static native void onActivityPaused();
+
+	/**
 	 * Invoked on the GL thread when the {@link GodotRenderer} has been paused.
 	 * @see GodotRenderer#onActivityPaused()
 	 */
