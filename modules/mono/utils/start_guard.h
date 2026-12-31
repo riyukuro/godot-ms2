@@ -90,19 +90,21 @@ struct StartGuard {
 		}
 		with_code = starts_without == 0;
 		if (!with_code) {
-			starts_without--; // Counted now: also a start that dies without the compiled code brings the next try with it closer.
+			starts_without--; // Counted now: a start that dies without the compiled code too brings the next try with it closer.
 		}
 		pid = p_pid;
 		return true;
 	}
 
 	// The start is over: the game is up, or (p_up false) the app left the screen or starts itself again, and what happens
-	// from here on says nothing.
+	// from here on says nothing, so a start without the compiled code is given back.
 	// Returns whether anything is left to be noted; if not, remove the note.
 	bool end(bool p_up) {
 		pid = 0;
 		if (p_up && with_code) {
 			failures = 0;
+		} else if (!p_up && !with_code) {
+			starts_without = MIN(starts_without + 1, RETRY_AFTER);
 		}
 		return failures > 0;
 	}

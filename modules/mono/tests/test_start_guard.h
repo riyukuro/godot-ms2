@@ -112,10 +112,24 @@ TEST_CASE("[Mono][StartGuard] Leaving the app during the start does not count") 
 	// Nor does it forgive a failure.
 	CHECK(phone.start(DIES));
 	CHECK_FALSE(phone.start(BACKGROUND));
+	CHECK_FALSE(phone.start(UP));
 	CHECK(phone.start(BACKGROUND));
 	CHECK(phone.start(DIES));
 	CHECK_FALSE(phone.start(UP));
 	CHECK_FALSE(phone.start(UP));
+}
+
+TEST_CASE("[Mono][StartGuard] A start without the compiled code that starts itself again stays without it") {
+	Phone phone;
+	CHECK(phone.start(DIES));
+	CHECK_FALSE(phone.start(BACKGROUND)); // The first instance ends for the second one.
+	CHECK_FALSE(phone.start(UP));
+	CHECK(phone.start(DIES));
+	for (int i = 0; i < StartGuard::RETRY_AFTER; i++) {
+		CHECK_FALSE(phone.start(BACKGROUND));
+		CHECK_FALSE(phone.start(UP));
+	}
+	CHECK(phone.start(UP));
 }
 
 TEST_CASE("[Mono][StartGuard] An update or a new installation starts afresh") {
