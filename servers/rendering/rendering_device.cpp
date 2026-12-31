@@ -7916,12 +7916,11 @@ void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worke
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
 
-	{
-		MutexLock lock(p_transfer_worker->operations_mutex);
-		p_transfer_worker->operations_processed = p_transfer_worker->operations_submitted;
-	}
-
+	// Before the operations count as processed: a frame skips a worker whose operations are, and would miss barriers not handed over yet.
 	_flush_barriers_for_transfer_worker(p_transfer_worker);
+
+	MutexLock lock(p_transfer_worker->operations_mutex);
+	p_transfer_worker->operations_processed = p_transfer_worker->operations_submitted;
 }
 
 void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker) {
