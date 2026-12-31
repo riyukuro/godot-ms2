@@ -980,7 +980,7 @@ Error OS_Android::create_process(const String &p_path, const List<String> &p_arg
 
 Error OS_Android::create_instance(const List<String> &p_arguments, ProcessID *r_child_id) {
 #if defined(MODULE_MONO_ENABLED) && !defined(TOOLS_ENABLED)
-	GDMono::stop_watching_start(); // This process may be ended for the new one before its start is over.
+	GDMono::stop_watching_start(true); // This process may be ended for the new one before its start is over.
 #endif
 	int instance_id = godot_java->create_new_godot_instance(p_arguments);
 	if (instance_id == -1) {

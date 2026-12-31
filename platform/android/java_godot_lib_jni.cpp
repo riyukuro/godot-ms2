@@ -750,7 +750,7 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_onRendererResumed(JNI
 // Called on the UI thread, at any time: also while the render thread is still busy starting the engine.
 JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_onActivityPaused(JNIEnv *env, jclass clazz) {
 #if defined(MODULE_MONO_ENABLED) && !defined(TOOLS_ENABLED)
-	GDMono::stop_watching_start();
+	GDMono::stop_watching_start(false);
 #endif
 }
 

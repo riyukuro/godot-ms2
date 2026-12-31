@@ -654,7 +654,7 @@ void *close_aot_library(void *p_handle, void *p_user_data) {
 // The note of a start that is under way, see StartGuard. Plain files: it is also written from the app's UI thread.
 Mutex start_guard_mutex;
 StartGuard start_guard;
-CharString start_guard_path; // Empty unless this process has a start noted.
+CharString start_guard_path; // Empty unless this process has a start noted that it can still say something about.
 bool start_not_watched = false; // The app left the screen or asked for a new instance of itself.
 
 bool write_start_note() {
@@ -665,10 +665,15 @@ bool write_start_note() {
 		return false;
 	}
 	const bool written = fwrite(text.get_data(), 1, text.length(), file) == (size_t)text.length();
-	return fclose(file) == 0 && written && rename(part.get_data(), start_guard_path.get_data()) == 0;
+	if (fclose(file) == 0 && written && rename(part.get_data(), start_guard_path.get_data()) == 0) {
+		return true;
+	}
+	unlink(part.get_data());
+	return false;
 }
 
-void end_noted_start(bool p_up) {
+// p_last: nothing more is said about this start. Not so for an app that left the screen: it may come back and get up.
+void end_noted_start(bool p_up, bool p_last) {
 	MutexLock lock(start_guard_mutex);
 	if (!p_up) {
 		start_not_watched = true;
@@ -679,7 +684,9 @@ void end_noted_start(bool p_up) {
 	if (!start_guard.end(p_up) || !write_start_note()) {
 		unlink(start_guard_path.get_data());
 	}
-	start_guard_path = CharString();
+	if (p_last) {
+		start_guard_path = CharString();
+	}
 }
 
 // Notes the start and returns whether it loads the code compiled ahead of time. Where nothing can be noted, it does.
@@ -1069,7 +1076,7 @@ bool is_large_section(const LargeSection *p_section) {
 
 // The game calls this when it is up (see the project setting dotnet/android/guard_compiled_code).
 extern "C" __attribute__((visibility("default"), used)) void godot_mono_start_finished() {
-	end_noted_start(true);
+	end_noted_start(true, true);
 }
 
 // For the game's own log and error reports: the failed starts in a row that this one leaves the compiled code out for, 0 if it loads it.
@@ -1078,8 +1085,8 @@ extern "C" __attribute__((visibility("default"), used)) int32_t godot_mono_faile
 	return start_guard.left_out_for();
 }
 
-void GDMono::stop_watching_start() {
-	end_noted_start(false);
+void GDMono::stop_watching_start(bool p_for_new_instance) {
+	end_noted_start(false, p_for_new_instance);
 }
 
 // Gives the pages of the free chunks back to the system; Mono clears a chunk before it uses it again, and the system hands out a clear

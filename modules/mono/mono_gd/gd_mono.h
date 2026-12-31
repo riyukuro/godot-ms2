@@ -149,9 +149,9 @@ public:
 	void initialize();
 
 #if defined(ANDROID_ENABLED) && !defined(TOOLS_ENABLED)
-	// The app leaves the screen, or starts itself again: from here on, a start that does not finish is not a failed one. Any thread, also
-	// before GDMono exists.
-	static void stop_watching_start();
+	// The app leaves the screen, or starts itself again (p_for_new_instance: the note is the new one's from here on): a start that does not
+	// finish after this is not a failed one. Any thread, also before GDMono exists.
+	static void stop_watching_start(bool p_for_new_instance);
 #endif
 
 	GDMono();

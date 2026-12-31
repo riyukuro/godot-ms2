@@ -40,6 +40,7 @@ enum End {
 	UP, // The game reports that it is up.
 	DIES,
 	BACKGROUND, // Sent to the background, then ended.
+	COMES_BACK, // Sent to the background twice, then up all the same.
 };
 
 // The note between two starts, as the caller keeps it.
@@ -53,8 +54,12 @@ struct Phone {
 		guard.parse(note);
 		REQUIRE(guard.begin(p_install, next_pid++, false));
 		note = guard.to_text();
+		if (p_end == COMES_BACK) {
+			guard.end(false);
+			guard.end(false);
+		}
 		if (p_end != DIES) {
-			note = guard.end(p_end == UP) ? guard.to_text() : String();
+			note = guard.end(p_end != BACKGROUND) ? guard.to_text() : String();
 		}
 		return guard.with_code;
 	}
@@ -117,6 +122,25 @@ TEST_CASE("[Mono][StartGuard] Leaving the app during the start does not count") 
 	CHECK(phone.start(DIES));
 	CHECK_FALSE(phone.start(UP));
 	CHECK_FALSE(phone.start(UP));
+}
+
+TEST_CASE("[Mono][StartGuard] A start that comes back from the background and gets up counts as up") {
+	Phone phone;
+	CHECK(phone.start(DIES));
+	CHECK_FALSE(phone.start(COMES_BACK)); // The one start without the code: used up.
+	CHECK(phone.start(COMES_BACK)); // Clears the failure.
+	CHECK(phone.note.is_empty());
+
+	// Leaving more than once gives one start back, not more.
+	CHECK(phone.start(DIES));
+	StartGuard guard;
+	REQUIRE(guard.parse(phone.note));
+	REQUIRE(guard.begin("/data/app/one", 50, false));
+	guard.end(false);
+	guard.end(false);
+	CHECK(guard.starts_without == 1);
+	guard.end(true);
+	CHECK(guard.starts_without == 0);
 }
 
 TEST_CASE("[Mono][StartGuard] A start without the compiled code that starts itself again stays without it") {

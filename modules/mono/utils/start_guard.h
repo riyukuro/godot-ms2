@@ -39,7 +39,9 @@
 //   each further one in a row:   RETRY_AFTER starts without it, then with it again.
 // It is never left out for good, and a start that comes through with the code clears all of it. What does not count: a start whose
 // app was sent to the background (that is how a user ends an app; the system may end it there too) or started itself again, a start of
-// another installation or version of the app, and one that is still running in another process.
+// another installation or version of the app, and one that is still running in another process. If the app comes back from the
+// background and gets up all the same, that counts like any other start that does: else a user who looks at another app during each
+// slow start would never get the compiled code back.
 // This is the rule alone. Where the note is kept, and who asks, is up to the caller.
 struct StartGuard {
 	static constexpr int RETRY_AFTER = 10;
@@ -49,6 +51,7 @@ struct StartGuard {
 	bool with_code = true; // Whether that start loads the compiled code.
 	int failures = 0; // Failed starts in a row with the compiled code.
 	int starts_without = 0; // Starts still to be made without it.
+	bool given_back = false; // Not in the note: end(false) has put this start back into starts_without.
 
 	// A note that can't be read is no note: false, and nothing is changed.
 	bool parse(const String &p_text) {
@@ -93,18 +96,22 @@ struct StartGuard {
 			starts_without--; // Counted now: a start that dies without the compiled code too brings the next try with it closer.
 		}
 		pid = p_pid;
+		given_back = false;
 		return true;
 	}
 
 	// The start is over: the game is up, or (p_up false) the app left the screen or starts itself again, and what happens
-	// from here on says nothing, so a start without the compiled code is given back.
+	// from here on says nothing, so a start without the compiled code is given back, once. It can still be up after that.
 	// Returns whether anything is left to be noted; if not, remove the note.
 	bool end(bool p_up) {
 		pid = 0;
-		if (p_up && with_code) {
-			failures = 0;
-		} else if (!p_up && !with_code) {
-			starts_without = MIN(starts_without + 1, RETRY_AFTER);
+		if (with_code) {
+			if (p_up) {
+				failures = 0;
+			}
+		} else if (given_back == p_up) {
+			starts_without += p_up ? -1 : 1;
+			given_back = !p_up;
 		}
 		return failures > 0;
 	}
