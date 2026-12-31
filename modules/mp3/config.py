@@ -6,7 +6,7 @@ def get_opts(platform):
     from SCons.Variables import BoolVariable
 
     return [
-        BoolVariable("mp3_extra_formats", "Build mp3 module with MP1/MP2 decoding support", False),
+        BoolVariable("mp3_extra_formats", "Build mp3 module with MP1/MP2 decoding support", True),
     ]
 
 
@@ -17,6 +17,7 @@ def configure(env):
 def get_doc_classes():
     return [
         "AudioStreamMP3",
+        "AudioStreamMPEGFrames",
         "ResourceImporterMP3",
     ]
 

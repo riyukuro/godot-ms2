@@ -31,7 +31,9 @@
 #include "register_types.h"
 
 #include "audio_stream_mp3.h"
+#include "audio_stream_mpeg_frames.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/resource_importer.h"
 #include "core/object/class_db.h"
 
@@ -57,6 +59,11 @@ static void _editor_init() {
 void initialize_mp3_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(AudioStreamMP3);
+		GDREGISTER_CLASS(AudioStreamMPEGFrames);
+
+		GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/mpeg_frames_max_first_decodes_per_mix", PROPERTY_HINT_RANGE, "0,256,1"), 0);
+		GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/mpeg_frames_max_first_decodes_per_mix.mobile", PROPERTY_HINT_RANGE, "0,256,1"), 50);
+		MPEGFramesStarts::max_decodes.store((int)GLOBAL_GET("audio/general/mpeg_frames_max_first_decodes_per_mix"));
 	}
 
 #ifdef TOOLS_ENABLED
