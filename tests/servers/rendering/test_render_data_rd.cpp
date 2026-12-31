@@ -112,19 +112,6 @@ TEST_CASE("[RenderDataRD] Nothing of a view's scene data is left after a reset")
 	memdelete(scene_data);
 }
 
-TEST_CASE("[RenderDataRD] Every scene data field has an initial value") {
-	// Built in memory that is not zero, a field without one would show it.
-	alignas(RenderSceneDataFieldsRD) uint8_t memory[sizeof(RenderSceneDataFieldsRD)];
-	memset(memory, 0xaa, sizeof(memory));
-	RenderSceneDataFieldsRD *fields = memnew_placement(memory, RenderSceneDataFieldsRD);
-	CHECK(fields->camera_visible_layers == 0);
-	CHECK(fields->radiance_pixel_size == 0.0);
-	CHECK(fields->radiance_border_size == 0.0);
-	CHECK(fields->time == 0.0);
-	CHECK(fields->time_step == 0.0);
-	fields->~RenderSceneDataFieldsRD();
-}
-
 } // namespace TestRenderDataRD
 
 #endif // RD_ENABLED

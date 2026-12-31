@@ -112,6 +112,7 @@ public:
 
 	// Makes the object as good as new, for the renderer that keeps one and fills it for view after view.
 	void reset() {
+		// As a constant it does not compile while a field has no initial value.
 		static const RenderDataFieldsRD empty;
 		RenderDataFieldsRD::operator=(empty);
 		RenderSceneDataRD::remove_all_meta(this);

@@ -68,6 +68,7 @@ Projection RenderSceneDataRD::get_view_projection(uint32_t p_view) const {
 }
 
 void RenderSceneDataRD::reset() {
+	// As a constant it does not compile while a field has no initial value.
 	static const RenderSceneDataFieldsRD empty;
 	RenderSceneDataFieldsRD::operator=(empty);
 	remove_all_meta(this);
