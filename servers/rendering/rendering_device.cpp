@@ -2584,6 +2584,23 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
+			if (texture->transfer_worker_index >= 0 && texture->transfer_worker_index != (int32_t)transfer_worker->index) {
+				// An earlier layer went to another worker: that operation must be waited for as well before the texture is used or freed.
+				Texture::TransferWorkerOperation *other = nullptr;
+				for (Texture::TransferWorkerOperation &E : texture->transfer_worker_other_operations) {
+					if (E.index == texture->transfer_worker_index) {
+						other = &E;
+						break;
+					}
+				}
+				if (other == nullptr) {
+					texture->transfer_worker_other_operations.push_back(Texture::TransferWorkerOperation());
+					other = &texture->transfer_worker_other_operations[texture->transfer_worker_other_operations.size() - 1];
+					other->index = texture->transfer_worker_index;
+				}
+				other->operation = texture->transfer_worker_operation;
+			}
+
 			texture->transfer_worker_index = transfer_worker->index;
 
 			{
@@ -7936,6 +7953,9 @@ void RenderingDevice::_check_transfer_worker_buffer(Buffer *p_buffer) {
 void RenderingDevice::_check_transfer_worker_texture(Texture *p_texture) {
 	if (p_texture->transfer_worker_index >= 0) {
 		_check_transfer_worker_operation(p_texture->transfer_worker_index, p_texture->transfer_worker_operation);
+		for (const Texture::TransferWorkerOperation &E : p_texture->transfer_worker_other_operations) {
+			_check_transfer_worker_operation(E.index, E.operation);
+		}
 		p_texture->transfer_worker_index = -1;
 	}
 }

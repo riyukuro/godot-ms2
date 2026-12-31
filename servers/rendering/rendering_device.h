@@ -401,6 +401,13 @@ public:
 		SharedFallback *shared_fallback = nullptr;
 		int32_t transfer_worker_index = -1;
 		uint64_t transfer_worker_operation = 0;
+		// The layers of one texture can go to several transfer workers: the last operation of every worker but the one above. Filled while
+		// the texture is created and not changed afterwards.
+		struct TransferWorkerOperation {
+			int32_t index = -1;
+			uint64_t operation = 0;
+		};
+		LocalVector<TransferWorkerOperation> transfer_worker_other_operations;
 
 		RDD::TextureSubresourceRange barrier_range() const {
 			RDD::TextureSubresourceRange r;
