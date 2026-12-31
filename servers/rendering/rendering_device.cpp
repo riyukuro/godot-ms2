@@ -4492,8 +4492,10 @@ RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID
 			vertex_array.untracked_buffers.insert(buf);
 		}
 
-		if (buffer->transfer_worker_index >= 0) {
-			vertex_array.transfer_worker_indices.push_back(buffer->transfer_worker_index);
+		// Read once: the render thread may clear the index at any time.
+		const int32_t transfer_worker_index = buffer->transfer_worker_index;
+		if (transfer_worker_index >= 0) {
+			vertex_array.transfer_worker_indices.push_back(transfer_worker_index);
 			vertex_array.transfer_worker_operations.push_back(buffer->transfer_worker_operation);
 		}
 	}
@@ -7943,15 +7945,19 @@ void RenderingDevice::_check_transfer_worker_operation(uint32_t p_transfer_worke
 }
 
 void RenderingDevice::_check_transfer_worker_buffer(Buffer *p_buffer) {
-	if (p_buffer->transfer_worker_index >= 0) {
-		_check_transfer_worker_operation(p_buffer->transfer_worker_index, p_buffer->transfer_worker_operation);
+	// Read once: another thread may clear the index in between.
+	const int32_t transfer_worker_index = p_buffer->transfer_worker_index;
+	if (transfer_worker_index >= 0) {
+		_check_transfer_worker_operation(transfer_worker_index, p_buffer->transfer_worker_operation);
 		p_buffer->transfer_worker_index = -1;
 	}
 }
 
 void RenderingDevice::_check_transfer_worker_texture(Texture *p_texture) {
-	if (p_texture->transfer_worker_index >= 0) {
-		_check_transfer_worker_operation(p_texture->transfer_worker_index, p_texture->transfer_worker_operation);
+	// Read once: another thread may clear the index in between.
+	const int32_t transfer_worker_index = p_texture->transfer_worker_index;
+	if (transfer_worker_index >= 0) {
+		_check_transfer_worker_operation(transfer_worker_index, p_texture->transfer_worker_operation);
 		for (const Texture::TransferWorkerOperation &E : p_texture->transfer_worker_other_operations) {
 			_check_transfer_worker_operation(E.index, E.operation);
 		}
