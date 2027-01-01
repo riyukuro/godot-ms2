@@ -598,10 +598,10 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		bool resource_has_parent = resource_tracker->parent != nullptr;
 		ResourceTracker *search_tracker = resource_has_parent ? resource_tracker->parent : resource_tracker;
 		bool different_usage = resource_tracker->usage != new_resource_usage;
-		// The write index only knows the commands of this frame. A buffer whose last use was the same kind of write in an earlier frame needs the barrier as well:
+		// The write index only knows the commands of this frame. A resource whose last use was the same kind of write in an earlier frame needs the barrier as well:
 		// the stages of that frame are still set at the first use in this one.
-		bool first_buffer_use_in_frame = resource_tracker->buffer_driver_id.id != 0 && !resource_tracker->previous_frame_stages.is_empty();
-		bool write_usage_after_write = (write_usage && (search_tracker->write_command_or_list_index >= 0 || first_buffer_use_in_frame));
+		bool first_use_in_frame = !search_tracker->previous_frame_stages.is_empty();
+		bool write_usage_after_write = (write_usage && (search_tracker->write_command_or_list_index >= 0 || first_use_in_frame));
 		if (different_usage || write_usage_after_write) {
 			// A barrier must be pushed if the usage is different of it's a write usage and there was already a command that wrote to this resource previously.
 			if (resource_tracker->texture_driver_id.id != 0) {
