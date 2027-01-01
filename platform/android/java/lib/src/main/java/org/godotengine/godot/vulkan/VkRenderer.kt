@@ -96,6 +96,13 @@ internal class VkRenderer {
 	}
 
 	/**
+	 * Called after the surface is gone, before Android is told that nothing uses it any more.
+	 */
+	fun onVkSurfaceDestroyed() {
+		GodotLib.finishDrawing()
+	}
+
+	/**
 	 * Called to draw the current frame.
 	 */
 	fun onVkDrawFrame() {

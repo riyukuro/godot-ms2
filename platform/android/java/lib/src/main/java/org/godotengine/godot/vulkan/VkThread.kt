@@ -50,6 +50,12 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 		 * asked for, the main thread of a desktop system has 8 MB.
 		 */
 		private const val STACK_SIZE = 8L * 1024 * 1024
+
+		/**
+		 * The longest the UI thread waits for the end of the drawing when the surface goes away. There is a limit because this
+		 * thread can be waiting for the UI thread at that moment (the clipboard before Android 9), or be in a long load.
+		 */
+		private const val SURFACE_RELEASE_TIMEOUT_MS = 2000L
 	}
 
 	/**
@@ -68,6 +74,7 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 	private var resumed = false
 	private var surfaceChanged = false
 	private var hasSurface = false
+	private var surfaceInUse = false
 	private var width = 0
 	private var height = 0
 
@@ -184,11 +191,27 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 
 	/**
 	 * Invoked when the [android.view.Surface] is no longer available.
+	 *
+	 * Nothing may touch the surface once [android.view.SurfaceHolder.Callback.surfaceDestroyed] has returned, so this blocks
+	 * until the drawing on it has ended.
 	 */
 	fun onSurfaceDestroyed() {
 		lock.withLock {
 			hasSurface = false
 			lockCondition.signalAll()
+
+			var remainingTimeInNanos = TimeUnit.MILLISECONDS.toNanos(SURFACE_RELEASE_TIMEOUT_MS)
+			while (surfaceInUse && !exited && remainingTimeInNanos > 0) {
+				try {
+					remainingTimeInNanos = lockCondition.awaitNanos(remainingTimeInNanos)
+				} catch (_: InterruptedException) {
+					currentThread().interrupt()
+					break
+				}
+			}
+			if (surfaceInUse && !exited) {
+				Log.w(TAG, "The surface went away while it was still drawn on")
+			}
 		}
 	}
 
@@ -199,11 +222,21 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 		try {
 			while (true) {
 				var event: Runnable? = null
+				var surfaceLost = false
+				var resized = false
+				var newWidth = 0
+				var newHeight = 0
 				lock.withLock {
 					while (true) {
 						// Code path for exiting the thread loop.
 						if (shouldExit) {
 							return
+						}
+
+						// The UI thread waits for this in onSurfaceDestroyed().
+						if (surfaceInUse && !hasSurface) {
+							surfaceLost = true
+							break
 						}
 
 						// Check for events and execute them outside the loop if found to avoid
@@ -221,12 +254,14 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 							}
 
 							if (vkRenderer.initialized) {
-								if (surfaceChanged) {
-									vkRenderer.onVkSurfaceChanged(vkSurfaceView.holder.surface, width, height)
-									surfaceChanged = false
-								}
+								surfaceInUse = true
+								resized = surfaceChanged
+								newWidth = width
+								newHeight = height
+								surfaceChanged = false
 
-								// Break out of the loop so drawing can occur without holding onto the lock.
+								// Break out of the loop so resizing, which waits for the frames in work, and drawing can
+								// occur without holding onto the lock.
 								break
 							}
 						}
@@ -238,10 +273,23 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
 					}
 				}
 
+				if (surfaceLost) {
+					vkRenderer.onVkSurfaceDestroyed()
+					lock.withLock {
+						surfaceInUse = false
+						lockCondition.signalAll()
+					}
+					continue
+				}
+
 				// Run queued event.
 				if (event != null) {
 					event.run()
 					continue
+				}
+
+				if (resized) {
+					vkRenderer.onVkSurfaceChanged(vkSurfaceView.holder.surface, newWidth, newHeight)
 				}
 
 				// Draw only when there no more queued events.

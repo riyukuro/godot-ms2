@@ -38,9 +38,11 @@
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/input/input_event.h"
+#include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/display/native_menu.h"
+#include "servers/rendering/rendering_server.h"
 
 #if defined(RD_ENABLED)
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
@@ -763,6 +765,15 @@ void DisplayServerAndroid::free_vulkan_global_context() {
 #endif
 
 void DisplayServerAndroid::reset_window() {
+	// Freeing the screen ends and submits the frame that is being recorded, so a separate render thread must not be recording one:
+	// it does this itself, between two frames, while this thread waits.
+	RenderingServer *rs = RenderingServer::get_singleton();
+	ERR_FAIL_NULL(rs);
+	rs->call_on_render_thread(callable_mp(this, &DisplayServerAndroid::_reset_window));
+	rs->sync();
+}
+
+void DisplayServerAndroid::_reset_window() {
 #if defined(RD_ENABLED)
 	if (rendering_context_global) {
 		if (rendering_device) {

@@ -254,7 +254,7 @@ JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_setup(JNIEnv *env
 }
 
 JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_resize(JNIEnv *env, jclass clazz, jobject p_surface, jint p_width, jint p_height) {
-	if (os_android) {
+	if (os_android && step.get() != STEP_TERMINATED) {
 		os_android->set_display_size(Size2i(p_width, p_height));
 
 		// No need to reset the surface during startup
@@ -270,6 +270,15 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_resize(JNIEnv *env, j
 			dsa->notify_surface_changed(p_width, p_height);
 		}
 	}
+}
+
+JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_finishDrawing(JNIEnv *env, jclass clazz) {
+	if (step.get() <= STEP_SETUP) {
+		return; // Nothing draws before the setup or after the end.
+	}
+
+	// The frames a separate render thread still has in its queue.
+	RenderingServer::get_singleton()->sync();
 }
 
 JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_newcontext(JNIEnv *env, jclass clazz, jobject p_surface) {

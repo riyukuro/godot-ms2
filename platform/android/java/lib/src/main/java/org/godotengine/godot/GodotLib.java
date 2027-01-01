@@ -91,6 +91,12 @@ public class GodotLib {
 	public static native void resize(Surface p_surface, int p_width, int p_height);
 
 	/**
+	 * Invoked on the thread that calls {@link GodotLib#step()} when Android takes the surface away. Returns once every frame
+	 * handed to the renderer has been drawn, so that nothing touches the surface afterwards.
+	 */
+	public static native void finishDrawing();
+
+	/**
 	 * Invoked on the render thread when the underlying Android surface is created or recreated.
 	 * @param p_surface
 	 */

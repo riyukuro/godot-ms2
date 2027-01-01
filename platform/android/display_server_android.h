@@ -102,6 +102,7 @@ class DisplayServerAndroid : public DisplayServer {
 	void _window_callback(const Callable &p_callable, bool p_deferred, const Args &...p_rest_args) const;
 
 	static void _dispatch_input_events(const Ref<InputEvent> &p_event);
+	void _reset_window();
 
 public:
 	static DisplayServerAndroid *get_singleton();
